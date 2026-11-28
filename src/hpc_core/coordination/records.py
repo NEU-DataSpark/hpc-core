@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Any, TypeVar
 
-from ..contract.identifiers import ValidationError
+from ..contract.identifiers import ValidationError, validate_job_id
 from ..contract.times import format_time, parse_report_time
 from .layout import (
     LEASE_RECORD_LIMIT,
@@ -22,11 +22,19 @@ from .layout import (
     NODE_RECORD_LIMIT,
     PROFILE_RECORD_LIMIT,
     SHARED_RECORD_LIMIT,
+    TASK_RECORD_LIMIT,
     TYPE_PATTERN,
     validate_accelerator,
+    validate_argv,
+    validate_cpus,
     validate_dataset,
+    validate_gpus,
     validate_id,
     validate_share_queue,
+    validate_task_id,
+    validate_task_name,
+    validate_time_limit,
+    validate_workdir,
 )
 
 SCHEMA_VERSION = 1
@@ -38,6 +46,17 @@ DEFAULT_INTERVAL_SECONDS = 60
 SOURCE_DEFAULT = "default"
 SOURCE_EXPLICIT = "explicit"
 SOURCES: tuple[str, ...] = (SOURCE_DEFAULT, SOURCE_EXPLICIT)
+# The states a task state record may hold. ``unknown`` is written by no one: readers show it.
+TASK_STATES: tuple[str, ...] = (
+    "claimed",
+    "submitting",
+    "submitted",
+    "running",
+    "completed",
+    "failed",
+    "refused",
+    "unknown",
+)
 
 # Reasons a record is unreadable. Each maps to a self-check code in ``check``.
 REASON_NOT_JSON = "not-json"
@@ -112,6 +131,9 @@ class LeaseRecord:
     interval_seconds: int
     # The accelerator type of a typed lease; absent for an untyped lease.
     accelerator: str | None = None
+    # Optional (schema version 1, additive): the request id this lease serves, checked with the
+    # safe identifier rule. Absent reads as serving no request; counting ignores it.
+    on_behalf_of: str | None = None
 
 
 @dataclass(frozen=True)
@@ -138,11 +160,71 @@ class SharedRecord:
     payload: dict[str, Any]
 
 
+@dataclass(frozen=True)
+class TaskOffer:
+    """A team task as its owner offers it. ``argv`` is an argument list, never a shell string."""
+
+    schema_version: int
+    task_id: str
+    owner_node_id: str
+    owner_profile_id: str
+    name: str
+    created_at: str
+    expires_at: str
+    workdir: str
+    argv: tuple[str, ...]
+    partition: str
+    cpus: int
+    gpus: int
+    time_limit_minutes: int
+    accelerator: str | None = None
+
+
+@dataclass(frozen=True)
+class TaskClaim:
+    """The exclusive claim of an offer, written by the one node that will run the task."""
+
+    schema_version: int
+    task_id: str
+    claimer_node_id: str
+    claimer_profile_id: str
+    claimed_at: str
+
+
+@dataclass(frozen=True)
+class TaskState:
+    """The state the claimer reports. ``job_id`` and ``reason`` are None until they apply."""
+
+    schema_version: int
+    task_id: str
+    state: str
+    updated_at: str
+    job_id: str | None = None
+    reason: str | None = None
+
+
 AnyRecord = (
-    ClusterManifest | NodeRecord | ProfileRecord | LeaseRecord | MessageRecord | SharedRecord
+    ClusterManifest
+    | NodeRecord
+    | ProfileRecord
+    | LeaseRecord
+    | MessageRecord
+    | SharedRecord
+    | TaskOffer
+    | TaskClaim
+    | TaskState
 )
 R = TypeVar(
-    "R", ClusterManifest, NodeRecord, ProfileRecord, LeaseRecord, MessageRecord, SharedRecord
+    "R",
+    ClusterManifest,
+    NodeRecord,
+    ProfileRecord,
+    LeaseRecord,
+    MessageRecord,
+    SharedRecord,
+    TaskOffer,
+    TaskClaim,
+    TaskState,
 )
 
 RECORD_LIMITS: dict[type[AnyRecord], int] = {
@@ -152,6 +234,9 @@ RECORD_LIMITS: dict[type[AnyRecord], int] = {
     MessageRecord: MESSAGE_LIMIT,
     ClusterManifest: NODE_RECORD_LIMIT,
     SharedRecord: SHARED_RECORD_LIMIT,
+    TaskOffer: TASK_RECORD_LIMIT,
+    TaskClaim: TASK_RECORD_LIMIT,
+    TaskState: TASK_RECORD_LIMIT,
 }
 
 
@@ -178,9 +263,29 @@ def _data(record: AnyRecord) -> dict[str, Any]:
             del data["node_quota"]
         if not record.shared_collector:
             del data["shared_collector"]
-    if isinstance(record, LeaseRecord) and record.accelerator is None:
-        del data["accelerator"]
+    if isinstance(record, LeaseRecord):
+        if record.accelerator is None:
+            del data["accelerator"]
+        if record.on_behalf_of is None:
+            del data["on_behalf_of"]
     return data
+
+
+def _check_task(record: TaskOffer | TaskClaim | TaskState) -> None:
+    """Refuse a task record that decoding would refuse, with the same rules, before it is written.
+
+    The record goes through the same field builders that decoding uses, so the two cannot drift.
+    """
+    data = _data(record)
+    try:
+        if isinstance(record, TaskOffer):
+            _from_data(TaskOffer, data)
+        elif isinstance(record, TaskClaim):
+            _from_data(TaskClaim, data)
+        else:
+            _from_data(TaskState, data)
+    except (ValueError, TypeError, KeyError) as error:
+        raise ValidationError(str(error) or "task record is not valid") from error
 
 
 def encode(record: AnyRecord) -> str:
@@ -192,6 +297,10 @@ def encode(record: AnyRecord) -> str:
         validate_id(record.collector_node_id, "node id")
         if not isinstance(record.payload, dict):
             raise ValidationError("shared payload must be a JSON object")
+    if isinstance(record, TaskOffer | TaskClaim | TaskState):
+        _check_task(record)
+    if isinstance(record, LeaseRecord) and record.on_behalf_of is not None:
+        validate_id(record.on_behalf_of, "request id")
     try:
         body = json.dumps(_data(record), separators=(",", ":"), sort_keys=True, ensure_ascii=False)
     except (TypeError, ValueError) as error:
@@ -305,6 +414,9 @@ _ID_FIELD: dict[type[AnyRecord], str] = {
     MessageRecord: "message_id",
     ClusterManifest: "team_label",
     SharedRecord: "dataset",
+    TaskOffer: "task_id",
+    TaskClaim: "task_id",
+    TaskState: "task_id",
 }
 
 
@@ -348,6 +460,7 @@ def _from_data(record_type: type[R], data: dict[str, Any]) -> R:
             acquired_at=_when(data["acquired_at"]),
             interval_seconds=_integer(data["interval_seconds"], 1, 86400),
             accelerator=_accelerator_or_none(data.get("accelerator")),
+            on_behalf_of=_request_or_none(data.get("on_behalf_of")),
         )
     if record_type is MessageRecord:
         body = data["body"]
@@ -383,7 +496,63 @@ def _from_data(record_type: type[R], data: dict[str, Any]) -> R:
             schema_version=SCHEMA_VERSION,
             team_label=_text(data.get("team_label", ""))[:200],
         )
+    if record_type is TaskOffer:
+        return TaskOffer(  # type: ignore[return-value]
+            schema_version=SCHEMA_VERSION,
+            task_id=validate_task_id(data["task_id"]),
+            owner_node_id=_ident(data["owner_node_id"], "node id"),
+            owner_profile_id=_ident(data["owner_profile_id"], "profile id"),
+            name=validate_task_name(data["name"]),
+            created_at=_when(data["created_at"]),
+            expires_at=_when(data["expires_at"]),
+            workdir=validate_workdir(data["workdir"]),
+            argv=validate_argv(data["argv"]),
+            partition=_ident(data["partition"], "partition"),
+            cpus=validate_cpus(data["cpus"]),
+            gpus=validate_gpus(data["gpus"]),
+            time_limit_minutes=validate_time_limit(data["time_limit_minutes"]),
+            accelerator=_optional_accelerator(data.get("accelerator")),
+        )
+    if record_type is TaskClaim:
+        return TaskClaim(  # type: ignore[return-value]
+            schema_version=SCHEMA_VERSION,
+            task_id=validate_task_id(data["task_id"]),
+            claimer_node_id=_ident(data["claimer_node_id"], "node id"),
+            claimer_profile_id=_ident(data["claimer_profile_id"], "profile id"),
+            claimed_at=_when(data["claimed_at"]),
+        )
+    if record_type is TaskState:
+        state = _text(data["state"])
+        if state not in TASK_STATES:
+            raise ValueError("unknown task state")
+        job_id = data.get("job_id")
+        reason = data.get("reason")
+        return TaskState(  # type: ignore[return-value]
+            schema_version=SCHEMA_VERSION,
+            task_id=validate_task_id(data["task_id"]),
+            state=state,
+            updated_at=_when(data["updated_at"]),
+            job_id=None if job_id is None else validate_job_id(_text(job_id)),
+            reason=None if reason is None else _task_reason(reason),
+        )
     raise TypeError("unknown record type")
+
+
+def _optional_accelerator(value: Any) -> str | None:
+    return None if value is None else validate_accelerator(value)
+
+
+def _request_or_none(value: Any) -> str | None:
+    """The request a lease serves: None when absent, else a value that passes the id rule."""
+    return None if value is None else validate_id(_text(value), "request id")
+
+
+def _task_reason(value: Any) -> str:
+    """A short reason code: the same lower-case rule as message types, at most 64 characters."""
+    text = _text(value)
+    if TYPE_PATTERN.fullmatch(text) is None:
+        raise ValueError("reason code is not a short lower-case code")
+    return text
 
 
 def decode_node(text: str, expected_id: str | None = None) -> NodeRecord | Unreadable:
@@ -404,6 +573,18 @@ def decode_message(text: str, expected_id: str | None = None) -> MessageRecord |
 
 def decode_manifest(text: str) -> ClusterManifest | Unreadable:
     return _build(ClusterManifest, text, None)
+
+
+def decode_task_offer(text: str, expected_id: str | None = None) -> TaskOffer | Unreadable:
+    return _build(TaskOffer, text, expected_id)
+
+
+def decode_task_claim(text: str, expected_id: str | None = None) -> TaskClaim | Unreadable:
+    return _build(TaskClaim, text, expected_id)
+
+
+def decode_task_state(text: str, expected_id: str | None = None) -> TaskState | Unreadable:
+    return _build(TaskState, text, expected_id)
 
 
 def decode_shared(text: str, expected_dataset: str | None = None) -> SharedRecord | Unreadable:

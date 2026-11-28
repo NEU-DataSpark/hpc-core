@@ -252,3 +252,61 @@ def test_a_typed_lease_is_released_by_its_holder(
     granted = _typed(store, clock, "a", "h200", 1)
     assert granted.lease is not None and release(store, granted.lease)
     assert _typed(store, clock, "b", "h200", 1).outcome == GRANTED
+
+
+# --- a lease that names a request counts the same as one that does not ---------------------------
+
+REQUEST_CASES = pytest.mark.parametrize(
+    "requests",
+    [(None, None, None), ("task-1", "task-2", "task-3"), ("task-1", None, "task-3")],
+    ids=["without-request", "with-request", "mixed"],
+)
+
+
+@REQUEST_CASES
+def test_account_quota_counts_a_lease_with_a_request_as_one_without(
+    store: MemoryFolderStore, clock: ManualClock, requests: tuple[str | None, ...]
+) -> None:
+    """An account quota of 2 admits two typed leases and refuses the third as account_limit."""
+    _account(store, clock, {"h200": 2})
+    results = [
+        acquire_typed(
+            store,
+            "alice",
+            "h200",
+            node_id=node,
+            node_limit=5,
+            interval_seconds=60,
+            clock=clock.now,
+            on_behalf_of=request,
+        )
+        for node, request in zip(("a", "b", "c"), requests, strict=True)
+    ]
+    assert [result.outcome for result in results] == [GRANTED, GRANTED, NO_SLOT]
+    assert results[2].reason == REASON_ACCOUNT_LIMIT
+    assert len(_lease_files(store)) == 2
+
+
+@REQUEST_CASES
+def test_node_limit_counts_a_lease_with_a_request_as_one_without(
+    store: MemoryFolderStore, clock: ManualClock, requests: tuple[str | None, ...]
+) -> None:
+    """A node with a limit of 1 is refused as node_limit on its second typed lease, and another
+    node of the same account still gets a slot, whichever leases name a request."""
+    _account(store, clock, {"h200": 5})
+    results = [
+        acquire_typed(
+            store,
+            "alice",
+            "h200",
+            node_id=node,
+            node_limit=1,
+            interval_seconds=60,
+            clock=clock.now,
+            on_behalf_of=request,
+        )
+        for node, request in zip(("a", "a", "b"), requests, strict=True)
+    ]
+    assert [result.outcome for result in results] == [GRANTED, NO_SLOT, GRANTED]
+    assert results[1].reason == REASON_NODE_LIMIT
+    assert len(_lease_files(store)) == 2

@@ -116,3 +116,50 @@ def test_shared_is_not_an_initialised_subfolder_and_init_creates_no_shared_folde
     folder = MemoryFolderStore()
     init_layout(folder, "team")
     assert "shared" not in folder.list_subdirs("_cluster")
+
+
+@pytest.mark.parametrize("value", ["/etc", "../x", "runs/../../x", "_cluster", "_cluster/leases"])
+def test_working_folders_that_escape_or_hit_the_cluster_folder_are_refused(value: str) -> None:
+    with pytest.raises(ValidationError, match="working folder"):
+        layout.validate_workdir(value)
+
+
+@pytest.mark.parametrize("value", ["", "runs//x", "runs/", "./runs", ".hidden", "a b", "a\\b"])
+def test_working_folders_with_empty_or_unsafe_names_are_refused(value: str) -> None:
+    with pytest.raises(ValidationError, match="working folder"):
+        layout.validate_workdir(value)
+
+
+def test_a_valid_working_folder_is_kept_as_given() -> None:
+    assert layout.validate_workdir("runs/smoke") == "runs/smoke"
+    assert layout.validate_workdir("runs/_cluster") == "runs/_cluster"
+
+
+@pytest.mark.parametrize("value", ["smoke-1", "_x", "a" * 48, "9lives"])
+def test_accepted_task_ids(value: str) -> None:
+    assert layout.validate_task_id(value) == value
+
+
+@pytest.mark.parametrize("value", ["a.b", "x" * 49, "a/b", "../x", "", "-leading", None])
+def test_task_ids_outside_the_rule_are_refused_with_the_rule(value: object) -> None:
+    with pytest.raises(ValidationError, match="task id must start"):
+        layout.validate_task_id(value)
+
+
+def test_task_paths_are_flat_files_under_the_tasks_folder() -> None:
+    assert layout.tasks_dir() == "_cluster/tasks"
+    assert layout.offer_path("smoke") == "_cluster/tasks/smoke.offer.json"
+    assert layout.claim_path("smoke") == "_cluster/tasks/smoke.claim.json"
+    assert layout.state_path("smoke") == "_cluster/tasks/smoke.state.json"
+    with pytest.raises(ValidationError):
+        layout.state_path("a.b")
+
+
+def test_tasks_is_not_an_initialised_subfolder() -> None:
+    from hpc_core.coordination.registry import init_layout
+    from hpc_core.testing import MemoryFolderStore
+
+    assert "tasks" not in layout.SUBFOLDERS
+    folder = MemoryFolderStore()
+    init_layout(folder, "team")
+    assert "tasks" not in folder.list_subdirs("_cluster")

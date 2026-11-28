@@ -201,3 +201,52 @@ def test_a_shared_file_over_one_mebibyte_is_refused_on_read_and_on_write() -> No
 def test_a_shared_payload_that_is_not_json_is_refused_on_write() -> None:
     with pytest.raises(ValidationError, match="not JSON"):
         encode(SharedRecord(1, "queue", "alice-console-a1", {"when": object()}))
+
+
+# --- the optional request a lease serves (on_behalf_of) ------------------------------------------
+
+LEASE = LeaseRecord(1, "alice", 2, "alice-console-a1", "2026-11-26T10:00:00Z", 60)
+
+
+def test_a_lease_without_the_request_field_is_valid_and_serves_no_request() -> None:
+    earlier = (
+        '{"acquired_at":"2026-11-26T10:00:00Z","interval_seconds":60,'
+        '"node_id":"alice-console-a1","profile_id":"alice","schema_version":1,"slot":2}\n'
+    )
+    lease = decode_lease(earlier)
+    assert isinstance(lease, LeaseRecord)
+    assert lease.on_behalf_of is None
+    assert "on_behalf_of" not in encode(lease)
+
+
+def test_a_request_id_round_trips() -> None:
+    lease = replace(LEASE, on_behalf_of="task_01-a.b")
+    text = encode(lease)
+    assert '"on_behalf_of":"task_01-a.b"' in text
+    assert decode_lease(text) == lease
+
+
+def test_an_explicit_null_request_reads_as_serving_no_request() -> None:
+    lease = decode_lease(json.dumps(_lease_data(on_behalf_of=None)))
+    assert isinstance(lease, LeaseRecord) and lease.on_behalf_of is None
+
+
+@pytest.mark.parametrize("bad", ["", "../x", "a/b", "a b", "x" * 65, "-leading", 7, ["t"]])
+def test_a_lease_with_an_unsafe_request_id_is_unreadable(bad: object) -> None:
+    assert decode_lease(json.dumps(_lease_data(on_behalf_of=bad))) == Unreadable(REASON_FIELD)
+
+
+def test_the_longest_safe_request_id_is_accepted() -> None:
+    lease = decode_lease(json.dumps(_lease_data(on_behalf_of="x" * 64)))
+    assert isinstance(lease, LeaseRecord) and lease.on_behalf_of == "x" * 64
+
+
+def test_encoding_refuses_an_unsafe_request_id() -> None:
+    with pytest.raises(ValidationError, match="request id"):
+        encode(replace(LEASE, on_behalf_of="../x"))
+
+
+def _lease_data(**extra: object) -> dict[str, object]:
+    data: dict[str, object] = json.loads(encode(LEASE))
+    data.update(extra)
+    return data

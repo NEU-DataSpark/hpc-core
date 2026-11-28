@@ -165,6 +165,135 @@ def shared_path(dataset: str) -> str:
     return f"{shared_dir()}/{validate_dataset(dataset)}.txt"
 
 
+# Team tasks (team-task-exchange spec). Like ``shared``, the ``tasks`` folder is not in SUBFOLDERS:
+# only the first offer creates it. A task is three flat files named by its id.
+TASKS_FOLDER = "tasks"
+OFFER_SUFFIX = ".offer.json"
+CLAIM_SUFFIX = ".claim.json"
+STATE_SUFFIX = ".state.json"
+TASK_ID_MAX_LENGTH = 48
+# No dot in a task id, so the suffix of a file name is always unambiguous.
+TASK_ID_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
+TASK_ID_RULE = (
+    "must start with a letter, digit or underscore, continue with letters, digits, underscores "
+    "or hyphens, and be at most 48 characters"
+)
+WORKDIR_RULE = (
+    "must be a relative path of safe names with no '..', no empty name, and not starting at "
+    f"{CLUSTER_FOLDER}"
+)
+
+
+def validate_task_id(value: object) -> str:
+    """Return the task id when it is a safe identifier of at most 48 characters with no dot."""
+    if (
+        not isinstance(value, str)
+        or len(value) > TASK_ID_MAX_LENGTH
+        or TASK_ID_PATTERN.fullmatch(value) is None
+    ):
+        raise ValidationError(f"task id {TASK_ID_RULE}")
+    return value
+
+
+def validate_workdir(value: object) -> str:
+    """Return the working folder when it is a relative path of safe names inside the team area.
+
+    Each name follows the identifier rule, so ``..``, an empty name, a dot-led name and a
+    backslash are refused by the same check. The first name may not be ``_cluster``.
+    """
+    if not isinstance(value, str) or value.startswith("/"):
+        raise ValidationError(f"working folder {WORKDIR_RULE}")
+    names = value.split("/")
+    for name in names:
+        if len(name) > ID_MAX_LENGTH or ID_PATTERN.fullmatch(name) is None:
+            raise ValidationError(f"working folder {WORKDIR_RULE}")
+    if names[0] == CLUSTER_FOLDER:
+        raise ValidationError(f"working folder {WORKDIR_RULE}")
+    return value
+
+
+TASK_RECORD_LIMIT = 16 * 1024
+TASK_ARGV_MAX_COUNT = 64
+TASK_ARGV_MAX_BYTES = 4 * 1024
+TASK_NAME_MAX_LENGTH = 200
+TASK_CPUS_MAX = LIMIT_MAX
+TASK_GPUS_MAX = 64
+# The same ceiling as the Slurm reads: 366 days, in minutes.
+TASK_MINUTES_MAX = 24 * 366 * 60
+
+
+def _whole(value: object, low: int, high: int, what: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise ValidationError(f"{what} must be a whole number from {low} to {high}")
+    return value
+
+
+def validate_argv(value: object) -> tuple[str, ...]:
+    """Return the command as an argument tuple, or refuse it with the rule it breaks.
+
+    A shell string, an empty list, more than 64 arguments, a non-text argument, a NUL character or
+    more than 4 KiB of arguments in total are all refused. The arguments are never joined here.
+    """
+    if isinstance(value, str) or not isinstance(value, list | tuple):
+        raise ValidationError("command must be a list of arguments, not one shell string")
+    if not value:
+        raise ValidationError("command must hold at least one argument")
+    if len(value) > TASK_ARGV_MAX_COUNT:
+        raise ValidationError(f"command holds at most {TASK_ARGV_MAX_COUNT} arguments")
+    total = 0
+    for item in value:
+        if not isinstance(item, str):
+            raise ValidationError("every command argument must be text")
+        if "\x00" in item:
+            raise ValidationError("a command argument may not hold a NUL character")
+        total += len(item.encode("utf-8"))
+    if total > TASK_ARGV_MAX_BYTES:
+        raise ValidationError("command arguments total more than 4 KiB")
+    return tuple(value)
+
+
+def validate_task_name(value: object) -> str:
+    """A task name: printable text of 1 to 200 characters."""
+    if (
+        not isinstance(value, str)
+        or not 1 <= len(value) <= TASK_NAME_MAX_LENGTH
+        or not value.isprintable()
+    ):
+        raise ValidationError(
+            f"task name must be printable text of 1 to {TASK_NAME_MAX_LENGTH} characters"
+        )
+    return value
+
+
+def validate_cpus(value: object) -> int:
+    return _whole(value, LIMIT_MIN, TASK_CPUS_MAX, "CPU count")
+
+
+def validate_gpus(value: object) -> int:
+    return _whole(value, 0, TASK_GPUS_MAX, "GPU count")
+
+
+def validate_time_limit(value: object) -> int:
+    return _whole(value, 1, TASK_MINUTES_MAX, "time limit in minutes")
+
+
+def tasks_dir() -> str:
+    """The folder of team tasks. Not in SUBFOLDERS: only the first offer creates it."""
+    return f"{CLUSTER_FOLDER}/{TASKS_FOLDER}"
+
+
+def offer_path(task_id: str) -> str:
+    return f"{tasks_dir()}/{validate_task_id(task_id)}{OFFER_SUFFIX}"
+
+
+def claim_path(task_id: str) -> str:
+    return f"{tasks_dir()}/{validate_task_id(task_id)}{CLAIM_SUFFIX}"
+
+
+def state_path(task_id: str) -> str:
+    return f"{tasks_dir()}/{validate_task_id(task_id)}{STATE_SUFFIX}"
+
+
 def node_path(node_id: str) -> str:
     return f"{subfolder_path('nodes')}/{validate_id(node_id, 'node id')}.json"
 

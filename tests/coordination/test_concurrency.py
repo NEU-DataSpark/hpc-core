@@ -23,6 +23,7 @@ from hpc_core.coordination.messages import pending, send
 from hpc_core.coordination.records import ProfileRecord, Unreadable, decode_node
 from hpc_core.coordination.registry import NodeIdentity, NodeSession, ensure_profile
 from hpc_core.coordination.store import Exists, LocalFolderStore, NotFound
+from hpc_core.coordination.tasks import TaskRefused, claim, offer
 
 PROCESSES = 8
 CONTEXT = multiprocessing.get_context("fork")
@@ -95,6 +96,19 @@ def _reader_profile_worker(root: str, profile_id: str, seconds: float) -> tuple[
         if isinstance(record, Unreadable) or not 1 <= record.concurrency_limit <= 5:
             bad += 1
     return reads, bad
+
+
+def _claim_worker(root: str, task_id: str, node_id: str) -> str:
+    try:
+        claim(
+            LocalFolderStore(Path(root)),
+            task_id,
+            node_id=node_id,
+            profile_id=node_id.split("-", 1)[0],
+        )
+    except TaskRefused as refused:
+        return refused.reason
+    return "won"
 
 
 @pytest.fixture
@@ -199,3 +213,28 @@ def test_a_node_record_read_during_a_beat_is_always_whole(root: Path) -> None:
             store.read_text("_cluster/nodes/alice-console-a1.json"), "alice-console-a1"
         )
         assert not isinstance(record, Unreadable)
+
+
+def test_exactly_one_node_claims_an_offered_task_when_all_race_for_it(root: Path) -> None:
+    store = LocalFolderStore(root)
+    offer(
+        store,
+        task_id="smoke",
+        owner_node_id="alice-console-a1",
+        owner_profile_id="alice",
+        name="smoke",
+        workdir="runs/smoke",
+        argv=["true"],
+        partition="cpu",
+        cpus=1,
+        gpus=0,
+        time_limit_minutes=10,
+    )
+    outcomes = _run_all(
+        _claim_worker,
+        [(str(root), "smoke", f"peer{n}-console-a1") for n in range(PROCESSES)],
+    )
+    assert outcomes.count("won") == 1
+    assert outcomes.count("claimed") == PROCESSES - 1
+    claims = [name for name in store.list_dir("_cluster/tasks").entries if "claim" in name.name]
+    assert len(claims) == 1

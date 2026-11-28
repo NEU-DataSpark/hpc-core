@@ -37,7 +37,8 @@
       "node_id",
       "acquired_at",
       "interval_seconds",
-      "accelerator"
+      "accelerator",
+      "on_behalf_of"
     ],
     "message": [
       "schema_version",
@@ -55,6 +56,37 @@
       "dataset",
       "collector_node_id",
       "payload"
+    ],
+    "task_offer": [
+      "schema_version",
+      "task_id",
+      "owner_node_id",
+      "owner_profile_id",
+      "name",
+      "created_at",
+      "expires_at",
+      "workdir",
+      "argv",
+      "partition",
+      "cpus",
+      "gpus",
+      "time_limit_minutes",
+      "accelerator"
+    ],
+    "task_claim": [
+      "schema_version",
+      "task_id",
+      "claimer_node_id",
+      "claimer_profile_id",
+      "claimed_at"
+    ],
+    "task_state": [
+      "schema_version",
+      "task_id",
+      "state",
+      "updated_at",
+      "job_id",
+      "reason"
     ]
   }
 }

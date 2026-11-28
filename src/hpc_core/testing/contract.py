@@ -23,6 +23,7 @@ from itertools import zip_longest
 
 from ..contract.report import COLUMNS, ReportRow, format_report, format_row, read_report
 from ..coordination.store import Exists, FolderStore, NotFound, StoreError
+from ..coordination.tasks import TaskRefused, claim, list_tasks, offer, withdraw, write_state
 from .fixtures import Case, load_case, load_cases
 
 CANONICAL_CASE = "finished_run"
@@ -185,6 +186,80 @@ def run_store_script(store: FolderStore) -> list[object]:
     attempt("remove-tree", lambda: store.remove_tree(folder))
     attempt("list-after-tree", lambda: store.list_dir(folder))
     return results
+
+
+_ALICE = "alice-console-a1"
+_BOB = "bob-console-b1"
+_CAROL = "carol-console-c1"
+_Step = tuple[str, str, str | None]
+
+
+def _attempt(name: str, action: Callable[[], object]) -> _Step:
+    try:
+        action()
+    except TaskRefused as refused:
+        return (name, "refused", refused.reason)
+    return (name, "ok", None)
+
+
+def run_task_script(folder: FolderStore) -> list[_Step | tuple[object, ...]]:
+    """One offer, claim, state, withdraw and listing sequence, as plain values without times."""
+
+    def offer_named(task_id: str) -> Callable[[], object]:
+        return lambda: offer(
+            folder,
+            task_id=task_id,
+            owner_node_id=_ALICE,
+            owner_profile_id="alice",
+            name=task_id,
+            workdir=f"runs/{task_id}",
+            argv=["echo", "hi"],
+            partition="cpu",
+            cpus=1,
+            gpus=0,
+            time_limit_minutes=5,
+        )
+
+    steps: list[_Step | tuple[object, ...]] = [
+        _attempt("offer-smoke", offer_named("smoke")),
+        _attempt("offer-other", offer_named("other")),
+        _attempt("claim", lambda: claim(folder, "smoke", node_id=_BOB, profile_id="bob")),
+        _attempt("claim-again", lambda: claim(folder, "smoke", node_id=_CAROL, profile_id="carol")),
+        _attempt(
+            "withdraw-claimed", lambda: withdraw(folder, owner_node_id=_ALICE, task_id="smoke")
+        ),
+        _attempt(
+            "submitting", lambda: write_state(folder, "smoke", node_id=_BOB, state="submitting")
+        ),
+        _attempt(
+            "submitted",
+            lambda: write_state(folder, "smoke", node_id=_BOB, state="submitted", job_id="77"),
+        ),
+        _attempt("backward", lambda: write_state(folder, "smoke", node_id=_BOB, state="claimed")),
+        _attempt(
+            "write-by-other", lambda: write_state(folder, "smoke", node_id=_CAROL, state="running")
+        ),
+        _attempt("withdraw-other", lambda: withdraw(folder, owner_node_id=_ALICE, task_id="other")),
+        _attempt("claim-withdrawn", lambda: claim(folder, "other", node_id=_BOB, profile_id="bob")),
+    ]
+    listing = list_tasks(folder)
+    steps.append(
+        (
+            "listing",
+            tuple(
+                (
+                    entry.offer.task_id,
+                    entry.state,
+                    entry.claimer_node_id,
+                    entry.job_id,
+                    entry.reason,
+                )
+                for entry in listing.entries
+            ),
+            str(listing.unreadable),
+        )
+    )
+    return steps
 
 
 def check_store_conformance(store: FolderStore) -> None:

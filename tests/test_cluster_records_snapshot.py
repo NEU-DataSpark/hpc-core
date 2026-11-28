@@ -17,6 +17,9 @@ LIVE_TYPES = {
     "lease": records.LeaseRecord,
     "message": records.MessageRecord,
     "shared": records.SharedRecord,
+    "task_offer": records.TaskOffer,
+    "task_claim": records.TaskClaim,
+    "task_state": records.TaskState,
 }
 
 

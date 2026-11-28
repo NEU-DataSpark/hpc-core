@@ -11,6 +11,7 @@ from hpc_core.coordination import layout
 from hpc_core.coordination.limits import (
     GRANTED,
     NO_SLOT,
+    REASON_CONCURRENCY,
     UNKNOWN_PROFILE,
     LeaseHandle,
     SlotResult,
@@ -22,7 +23,7 @@ from hpc_core.coordination.limits import (
     set_limit,
     usage,
 )
-from hpc_core.coordination.records import LeaseRecord, encode
+from hpc_core.coordination.records import LeaseRecord, decode_lease, encode
 from hpc_core.coordination.registry import NodeIdentity, NodeSession
 from hpc_core.coordination.store import NotFound
 from hpc_core.testing import ManualClock, MemoryFolderStore
@@ -194,3 +195,121 @@ def test_an_unknown_profile_is_a_result_and_creates_no_folder(
     assert _take(store, clock, "ghost-console-a1", "ghost").outcome == UNKNOWN_PROFILE
     with pytest.raises(NotFound):
         store.list_dir(layout.lease_dir("ghost"))
+
+
+# --- the request a lease serves (on_behalf_of) ----------------------------------------------------
+
+
+def _lease_on_disk(store: MemoryFolderStore, slot: int, profile: str = "alice") -> LeaseRecord:
+    record = decode_lease(store.read_text(layout.lease_path(profile, slot)))
+    assert isinstance(record, LeaseRecord)
+    return record
+
+
+def test_a_lease_stores_the_request_it_serves(store: MemoryFolderStore, clock: ManualClock) -> None:
+    _register(store, clock, "alice-console-a1", limit=2)
+    result = acquire(
+        store,
+        "alice",
+        node_id="alice-console-a1",
+        interval_seconds=60,
+        clock=clock.now,
+        on_behalf_of="task-7",
+    )
+    assert result.outcome == GRANTED and result.lease is not None
+    assert _lease_on_disk(store, result.lease.slot).on_behalf_of == "task-7"
+
+
+def test_a_lease_taken_without_a_request_stores_none(
+    store: MemoryFolderStore, clock: ManualClock
+) -> None:
+    _register(store, clock, "alice-console-a1", limit=2)
+    result = _take(store, clock, "alice-console-a1")
+    assert result.lease is not None
+    assert _lease_on_disk(store, result.lease.slot).on_behalf_of is None
+
+
+def test_a_renewal_keeps_the_request_the_lease_serves(
+    store: MemoryFolderStore, clock: ManualClock
+) -> None:
+    _register(store, clock, "alice-console-a1", limit=2)
+    handle = acquire(
+        store,
+        "alice",
+        node_id="alice-console-a1",
+        interval_seconds=60,
+        clock=clock.now,
+        on_behalf_of="task-7",
+    ).lease
+    assert handle is not None
+    clock.advance(30)
+    assert renew(store, handle) is True
+    assert _lease_on_disk(store, handle.slot).on_behalf_of == "task-7"
+
+
+def test_an_unsafe_request_id_is_refused_before_any_file_is_touched(
+    store: MemoryFolderStore, clock: ManualClock
+) -> None:
+    _register(store, clock, "alice-console-a1", limit=2)
+    held = _take(store, clock, "alice-console-a1").lease
+    assert held is not None
+    before = _lease_files(store)
+    with pytest.raises(ValidationError, match="request id"):
+        acquire(
+            store,
+            "alice",
+            node_id="alice-console-a1",
+            interval_seconds=60,
+            clock=clock.now,
+            on_behalf_of="../x",
+        )
+    assert _lease_files(store) == before
+
+
+def test_an_unreadable_request_field_does_not_hold_the_only_slot(
+    store: MemoryFolderStore, clock: ManualClock
+) -> None:
+    # The planted lease's request id breaks the rule, so it is unreadable and holds no slot.
+    _register(store, clock, "alice-console-a1", limit=1)
+    store.make_dirs(layout.lease_dir("alice"))
+    planted = (
+        '{"acquired_at":"2026-11-27T10:00:00Z","interval_seconds":60,'
+        '"node_id":"bob-console-b1","on_behalf_of":"a/b","profile_id":"alice",'
+        '"schema_version":1,"slot":1}\n'
+    )
+    store.create_exclusive(layout.lease_path("alice", 1), planted)
+    result = _take(store, clock, "alice-console-a1")
+    assert result.outcome == GRANTED
+    assert _lease_on_disk(store, 1).node_id == "alice-console-a1"
+
+
+@pytest.mark.parametrize(
+    "requests",
+    [(None, None, None), ("task-1", "task-2", "task-3"), ("task-1", None, "task-3")],
+    ids=["without-request", "with-request", "mixed"],
+)
+def test_concurrency_limit_counts_a_lease_with_a_request_as_one_without(
+    store: MemoryFolderStore, clock: ManualClock, requests: tuple[str | None, ...]
+) -> None:
+    """With a limit of 2, the first two leases are granted and the third is refused as
+    ``concurrency``, whichever of the leases name a request."""
+    _register(store, clock, "alice-console-a1", limit=2)
+    results = []
+    for node, request in zip(
+        ("alice-console-a1", "alice-console-b2", "alice-console-c3"), requests, strict=True
+    ):
+        if node != "alice-console-a1":
+            _register(store, clock, node, limit=2)
+        results.append(
+            acquire(
+                store,
+                "alice",
+                node_id=node,
+                interval_seconds=60,
+                clock=clock.now,
+                on_behalf_of=request,
+            )
+        )
+    assert [result.outcome for result in results] == [GRANTED, GRANTED, NO_SLOT]
+    assert results[2].reason == REASON_CONCURRENCY
+    assert len(_lease_files(store)) == 2

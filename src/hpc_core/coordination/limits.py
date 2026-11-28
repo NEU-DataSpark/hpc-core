@@ -292,6 +292,7 @@ def _create_lease(
     accelerator: str | None,
     used: set[int],
     top: int,
+    on_behalf_of: str | None = None,
 ) -> LeaseHandle | None:
     """Create the lowest free slot file of the lease among slots 1 to ``top``. None when none is
     free. Racing takers pick the same slot file, so the loser of a race finds no free slot in the
@@ -307,6 +308,7 @@ def _create_lease(
             acquired_at=time_text(clock()),
             interval_seconds=interval_seconds,
             accelerator=accelerator,
+            on_behalf_of=on_behalf_of,
         )
         try:
             store.create_exclusive(layout.lease_path(profile_id, slot), encode(record))
@@ -318,6 +320,12 @@ def _create_lease(
     return None
 
 
+def _check_request(on_behalf_of: str | None) -> None:
+    """Refuse a request id that breaks the identifier rule, before any file is read or written."""
+    if on_behalf_of is not None:
+        layout.validate_id(on_behalf_of, "request id")
+
+
 def acquire(
     store: FolderStore,
     profile_id: str,
@@ -325,13 +333,16 @@ def acquire(
     node_id: str,
     interval_seconds: int,
     clock: Callable[[], float] = time.time,
+    on_behalf_of: str | None = None,
 ) -> SlotResult:
     """Take a free untyped slot of the profile, or report that none is free.
 
-    Creates no file when full. Typed leases do not count against the concurrency limit.
+    Creates no file when full. Typed leases do not count against the concurrency limit. A given
+    ``on_behalf_of`` (the request the lease serves) is stored on the lease and changes no count.
     """
     layout.validate_id(profile_id, "profile id")
     layout.validate_id(node_id, "node id")
+    _check_request(on_behalf_of)
     check_interval(interval_seconds)
     profile = _read_profile_for_take(store, profile_id)
     if isinstance(profile, SlotResult):
@@ -358,6 +369,7 @@ def acquire(
         accelerator=None,
         used={record.slot for record in valid},
         top=min(layout.SLOT_MAX, limit + typed_held),
+        on_behalf_of=on_behalf_of,
     )
     if handle is None:
         events.emit(events.LEASE_DENIED, profile_id=profile_id, limit=limit, held=len(held))
@@ -374,15 +386,18 @@ def acquire_typed(
     node_limit: int,
     interval_seconds: int,
     clock: Callable[[], float] = time.time,
+    on_behalf_of: str | None = None,
 ) -> SlotResult:
     """Take a slot of one accelerator type, or report why not. Creates no file when refused.
 
     The node's own valid leases of the type are checked against ``node_limit`` first, so a node
     with a limit of 0 is always refused with ``node_limit``. Then the profile's valid leases of the
     type are checked against the account quota; a type the account does not list counts as 0.
+    A given ``on_behalf_of`` is stored on the lease and changes no count.
     """
     layout.validate_id(profile_id, "profile id")
     layout.validate_id(node_id, "node id")
+    _check_request(on_behalf_of)
     name = layout.validate_accelerator(accelerator)
     layout.validate_share_limit(node_limit, name)
     check_interval(interval_seconds)
@@ -420,6 +435,7 @@ def acquire_typed(
         accelerator=name,
         used={record.slot for record in valid},
         top=layout.SLOT_MAX,
+        on_behalf_of=on_behalf_of,
     )
     if handle is None:
         events.emit(events.LEASE_DENIED, profile_id=profile_id, accelerator=name, held=len(typed))
@@ -489,6 +505,7 @@ def renew(store: FolderStore, handle: LeaseHandle) -> bool:
     if not _is_ours(current, handle):
         events.emit(events.LEASE_LOST, profile_id=handle.profile_id, slot=handle.slot, kind="taken")
         return False
+    assert isinstance(current, LeaseRecord)
     store.write_text(
         path,
         encode(
@@ -500,6 +517,8 @@ def renew(store: FolderStore, handle: LeaseHandle) -> bool:
                 acquired_at=handle.acquired_at,
                 interval_seconds=handle.interval_seconds,
                 accelerator=handle.accelerator,
+                # A renewal rewrites the whole record, so it keeps the request the lease serves.
+                on_behalf_of=current.on_behalf_of,
             )
         ),
     )

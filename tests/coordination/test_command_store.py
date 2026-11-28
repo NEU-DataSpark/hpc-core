@@ -3,14 +3,19 @@ never look like a missing file."""
 
 from __future__ import annotations
 
+import time
+from pathlib import Path
+
 import pytest
 
 from hpc_core.coordination.command_store import REQUIRED_COMMANDS, CommandFolderStore
-from hpc_core.coordination.store import Exists, NotFound, StoreError
-from hpc_core.testing import FakeTransport, MemoryFolderStore, SimulatedFolderTransport
+from hpc_core.coordination.store import Exists, LocalFolderStore, NotFound, StoreError
+from hpc_core.testing import FakeTransport, ManualClock, MemoryFolderStore, SimulatedFolderTransport
+from hpc_core.testing.contract import run_task_script
 from hpc_core.transport.protocol import CommandResult, TransportError, TransportTimeout
 
 ROOT = "/team"
+BOB = "bob-console-b1"
 
 
 def _simulated() -> tuple[CommandFolderStore, SimulatedFolderTransport]:
@@ -120,3 +125,19 @@ def test_not_found_and_exists_come_from_the_command_messages() -> None:
 def test_the_store_needs_an_absolute_root() -> None:
     with pytest.raises(ValueError):
         CommandFolderStore(FakeTransport({}), "relative/path")
+
+
+def test_the_task_sequence_gives_equal_results_on_the_memory_local_and_command_stores(
+    tmp_path: Path,
+) -> None:
+    memory = run_task_script(MemoryFolderStore(clock=ManualClock()))
+    local = run_task_script(LocalFolderStore(tmp_path, clock=time.time))
+    transport = SimulatedFolderTransport(MemoryFolderStore(), "/team")
+    command = run_task_script(CommandFolderStore(transport, "/team"))
+    assert memory == local == command
+    programs = {argv[2] for argv in transport.calls}
+    assert programs <= {"cat", "date", "dd", "find", "grep", "ln", "mkdir", "mv", "rm"}
+    assert "rm" in programs  # a claim's temporary file and a withdrawn offer are removed
+    assert ("claim-again", "refused", "claimed") in memory
+    assert ("backward", "refused", "transition") in memory
+    assert memory[-1] == ("listing", (("smoke", "unknown", BOB, "77", None),), "0")

@@ -13,8 +13,8 @@ import pytest
 
 from hpc_core.coordination.command_store import CommandFolderStore
 from hpc_core.coordination.store import Exists, NotFound, StoreError
-from hpc_core.testing import MemoryFolderStore
-from hpc_core.testing.contract import check_store_conformance, run_store_script
+from hpc_core.testing import ManualClock, MemoryFolderStore
+from hpc_core.testing.contract import check_store_conformance, run_store_script, run_task_script
 from hpc_core.testing.subprocess_transport import SubprocessTransport, missing_gnu_feature
 
 _MISSING = missing_gnu_feature()
@@ -81,3 +81,9 @@ def test_a_host_without_a_needed_tool_is_named_for_the_skip(
 
     monkeypatch.setattr(shutil, "which", lambda program: None if program == "find" else "/bin/x")
     assert missing_gnu_feature() == "the host has no 'find' command"
+
+
+def test_the_task_sequence_gives_the_same_results_on_real_commands(
+    folder: CommandFolderStore,
+) -> None:
+    assert run_task_script(folder) == run_task_script(MemoryFolderStore(clock=ManualClock()))

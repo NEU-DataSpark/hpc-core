@@ -6,6 +6,8 @@ file time seen up to 60 s late, a skewed node clock, transient errors, and refus
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from hpc_core.coordination.limits import acquire
@@ -121,3 +123,61 @@ def test_refused_hard_links_make_registration_a_failed_result() -> None:
     result = NodeSession(store, _identity(), clock=clock.now).register()
     assert result.outcome == "failed"
     assert result.failure == "hard-link-refused"
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "offer",
+        "withdraw",
+        "claim",
+        "release",
+        "write_state",
+        "list",
+        "cleanup",
+    ],
+)
+def test_an_unreachable_folder_is_a_store_error_and_never_a_missing_task(
+    operation: str,
+) -> None:
+    from hpc_core.coordination import tasks as task_api
+    from hpc_core.coordination.records import TaskOffer, encode
+
+    clock = ManualClock()
+    memory = MemoryFolderStore(clock=clock)
+    memory.make_dirs("_cluster/tasks")
+    record = TaskOffer(
+        1, "smoke", NODE, "alice", "t", "2026-11-28T10:00:00Z", "2026-11-29T10:00:00Z",
+        "runs/smoke", ("true",), "cpu", 1, 0, 10,
+    )  # fmt: skip
+    memory.write_text("_cluster/tasks/smoke.offer.json", encode(record))
+    store = FaultyFolderStore(memory)
+    store.failures.append(
+        StoreError("the login node could not run the folder command", "unreachable")
+    )
+    calls: dict[str, Callable[[], object]] = {
+        "offer": lambda: task_api.offer(
+            store,
+            task_id="fresh",
+            owner_node_id=NODE,
+            owner_profile_id="alice",
+            name="t",
+            workdir="runs/x",
+            argv=["true"],
+            partition="cpu",
+            cpus=1,
+            gpus=0,
+            time_limit_minutes=5,
+        ),  # fmt: skip
+        "withdraw": lambda: task_api.withdraw(store, owner_node_id=NODE, task_id="smoke"),
+        "claim": lambda: task_api.claim(store, "smoke", node_id="bob-console-b1", profile_id="bob"),
+        "release": lambda: task_api.release_stale_claim(store, "smoke", node_id="bob-console-b1"),
+        "write_state": lambda: task_api.write_state(
+            store, "smoke", node_id="bob-console-b1", state="claimed"
+        ),
+        "list": lambda: task_api.list_tasks(store),
+        "cleanup": lambda: task_api.cleanup(store),
+    }
+    with pytest.raises(StoreError) as caught:
+        calls[operation]()
+    assert caught.value.kind == "unreachable"
