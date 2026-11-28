@@ -14,7 +14,7 @@ The package uses semantic versioning, `MAJOR.MINOR.PATCH`.
   `hpc_core.transport` and `hpc_core.slurm` (their `__all__`). A name not in those lists is an
   internal detail and may change in any release.
 - **Team folder records.** Every record of the team folder protocol (manifest, node, profile,
-  lease and message) carries `schema_version`, which is `1` in this release. A change that renames,
+  lease, message, and the task offer, claim and state) carries `schema_version`, which is `1` in this release. A change that renames,
   removes or changes the meaning of a field, or that changes its size limit or identifier rule,
   needs a new `schema_version`. A reader that meets a version it does not support reports the
   record as unreadable and skips it; it never guesses. The pinned field lists are in
@@ -28,6 +28,16 @@ The package uses semantic versioning, `MAJOR.MINOR.PATCH`.
 
 ## Version notes
 
+- **0.8.0** (minor, additive). Adds team tasks: an owner offers a command, one node claims it
+  exclusively and reports its state, and the folder keeps at most 500 unfinished tasks. The files
+  are `tasks/<task_id>.offer.json`, `tasks/<task_id>.claim.json` and `tasks/<task_id>.state.json`,
+  with `schema_version` 1 and a 16 KiB limit each. The `tasks` folder is created by the first offer,
+  not by `init`. The package exports the task functions from `hpc_core.coordination`
+  (`offer`, `withdraw`, `claim`, `release_stale_claim`, `write_state`, `list_tasks`, `cleanup_tasks`
+  and the record and error types). The Slurm command builders for a task (`sbatch_submit`,
+  `submit_script`, `squeue_named`, `sacct_named`, `realpath_folder`) live in
+  `hpc_core.slurm.commands` and are not part of the public API yet. Nothing is removed or renamed. `pyproject.toml` and the skills' `metadata.version`
+  are set to 0.8.0 with this change.
 - **0.7.0** (minor, additive). Adds the JSON wire contract for one command sent to an executor, in
   `hpc_core.transport`: the request, result and error shapes (`CommandRequest`, `ErrorBody`,
   `encode_request`, `decode_request`, `encode_result`, `decode_result`, `encode_error`,

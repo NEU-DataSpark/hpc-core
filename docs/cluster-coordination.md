@@ -21,6 +21,9 @@ _cluster/
   inbox/<node_id>/<message_id>.json  pending messages
   inbox/<node_id>/done/<message_id>.json  acknowledged messages
   shared/<dataset>.txt      shared dataset files (the first publish creates the folder)
+  tasks/<task_id>.offer.json  a team task offer (the first offer creates the folder)
+  tasks/<task_id>.claim.json  the one claim of a task
+  tasks/<task_id>.state.json  the state the claimer reports
 ```
 
 Nothing outside `_cluster` is written. Readers ignore names that start with a dot. Writers create a
@@ -37,6 +40,10 @@ refused before anything is read or written.
 Message types are 1 to 64 lower-case letters, digits, `.`, `_` or `-`. The reserved types are
 `ping`, `pong` and `notice`.
 
+A task id is stricter: it starts with a letter, a digit or an underscore, continues with letters,
+digits, `_` or `-`, and has at most 48 characters. It has no dot, so the suffix of a task file name
+is always clear.
+
 ## Records
 
 Every record is one line of compact JSON that ends with a newline, and carries `schema_version`.
@@ -50,6 +57,9 @@ Fields are sorted by name.
 | Lease | `schema_version`, `profile_id`, `slot`, `node_id`, `acquired_at`, `interval_seconds` | 16 KiB |
 | Message | `schema_version`, `message_id`, `type`, `from_node`, `to_node`, `created_at`, `expires_at`, `in_reply_to`, `body` | 64 KiB |
 | Shared dataset | `schema_version`, `dataset`, `collector_node_id`, `payload` | 1 MiB |
+| Task offer | `schema_version`, `task_id`, `owner_node_id`, `owner_profile_id`, `name`, `created_at`, `expires_at`, `workdir`, `argv`, `partition`, `cpus`, `gpus`, `time_limit_minutes`, `accelerator` | 16 KiB |
+| Task claim | `schema_version`, `task_id`, `claimer_node_id`, `claimer_profile_id`, `claimed_at` | 16 KiB |
+| Task state | `schema_version`, `task_id`, `state`, `updated_at`, `job_id`, `reason` | 16 KiB |
 
 `kind` is one of `console`, `skill` or `cli`. Times are ISO 8601 in UTC with a `Z` suffix.
 
@@ -89,6 +99,13 @@ A renewal that finds the lease missing or held by another node reports `lost`.
 If more leases than the limit are valid, for example after the limit was lowered, the lease that
 was taken last (by acquisition time, then node id) releases itself. Holders already in place are
 not removed, and nothing new is granted until the count is below the limit.
+
+A lease may name the request it serves in its optional `on_behalf_of` field, a request id that
+follows the safe identifier rule. A lease without the field is valid and serves no request. The
+field changes no count: a lease that names a request counts against the profile's concurrency
+limit, the account quota and the node limit exactly as one that does not. A renewal keeps the
+field. A value that breaks the identifier rule makes the lease unreadable, and an unreadable lease
+holds no slot.
 
 ## Explicit node profiles
 
@@ -149,7 +166,7 @@ record unreadable, and the record is then not used for any decision.
 | --- | --- |
 | profile | `share_queue_limits`: the account quota per type |
 | node | `share_queue_limits`: the effective limits; `node_quota`: the explicit values, present only when explicit; `profile_source`: `default` or `explicit` |
-| lease | `accelerator`: the type of a typed lease, absent for an untyped one |
+| lease | `accelerator`: the type of a typed lease, absent for an untyped one; `on_behalf_of`: the request id the lease serves, absent when it serves none |
 | node | `shared_collector`: `true` when the node may collect shared datasets; absent means `false`, and a value that is not a boolean makes the record unreadable |
 
 ## Shared datasets
@@ -199,6 +216,70 @@ A node's own clock never decides whether a shared file is fresh.
 The election is advisory. A wrong or late answer costs at most one extra collection, and it never
 changes a lease, a limit or a message.
 
+## Team tasks
+
+A node can offer a command to the team, and another node can claim it and run it under its own
+account. The folder carries the offer, the claim and the state; nothing in this package starts a job.
+The node that claims a task is the only one that talks to the scheduler, and it reports every move
+through the state file. The owner follows the task in the folder.
+
+The `tasks` folder appears with the first offer. `init` does not create it, and a reader that does
+not know it ignores it. A task is three files named by its id: `<task_id>.offer.json` (written by
+the owner), `<task_id>.claim.json` (created exclusively by the claimer) and `<task_id>.state.json`
+(written by the claimer).
+
+**The offer.** `argv` is the command as an ordered list of 1 to 64 text arguments. Their UTF-8 bytes
+total at most 4 KiB and none holds a NUL character. A shell string, an empty list or a non-text
+argument is refused, and nothing is written. The command is never joined into a string here.
+`workdir` is a relative path of safe names inside the team area. It has no `..`, no empty name, no
+dot-led name and no `_cluster` first name. A bad `workdir` is refused on the offer, and nothing is
+written. The offer expires after 24 hours by default; the owner may choose 1 second to 7 days.
+`name` is printable text of 1 to 200 characters. `partition` follows the identifier rule. `cpus`,
+`gpus` and `time_limit_minutes` are whole numbers in fixed ranges.
+
+**The claim.** `claim` creates `<task_id>.claim.json` exclusively. Exactly one node wins. Every other
+attempt is refused with the reason `claimed` and writes nothing. A claim is accepted only for an
+offer that exists and has not expired; a withdrawn offer and an expired one are refused with the
+reasons `missing` and `expired`. The same call writes the state `claimed`. A node never releases its own
+claim.
+
+**The state.** Only the claimer writes the state, and only forward:
+
+- `claimed` moves to `submitting` or `refused`;
+- `submitting` moves to `submitted`, `failed` or `unknown`;
+- `submitted` moves to `running` or `unknown`;
+- `running` moves to `completed`, `failed` or `unknown`.
+
+`refused` is possible only before `submitting`, and `submitted` and `running` carry the scheduler
+job id. A refusal carries a reason code. A state never carries raw standard error, a key path or a
+secret. A write from another node, or a move the table does not allow, is refused and leaves the
+record unchanged.
+
+**At most once.** A task is submitted to the scheduler at most once. The claimer writes `submitting`
+before it submits and `submitted` with the job id after. A claim in `submitting`, `submitted` or
+`running` is never taken over. A claim in `claimed` whose claimer is offline may be released by
+another node, and the task waits again. Readers show a task whose claimer is offline in `submitting`,
+`submitted` or `running` as `unknown`. The protocol never runs such a task again. The owner offers a
+new task with a new id if it wants a second run.
+
+**Withdrawal.** Only the owner may withdraw an offer, and only before a claim exists. The withdrawal
+removes the offer. Withdrawing a claimed task is refused.
+
+**Listing.** A listing gives every readable task oldest offer first, ties broken by task id. An
+entry holds the offer's fields, the claimer when there is one, the state (`waiting` for an unclaimed
+offer), the job id and reason when present, and whether the offer has expired. A record that cannot
+be read, or has an unsupported version, is left out and counted.
+
+**Limits and retention.** The team holds at most 500 tasks that have no finished state. An offer
+beyond that is refused with an error that names the limit. Cleanup removes the records of tasks whose
+state ended more than 7 days ago and of offers that expired unclaimed more than 7 days ago. Ages come
+from the folder's clock and the files' times, never from a node's clock.
+
+**Untrusted data.** Every offer is data written by another node. Listing, claiming or receiving an
+offer runs nothing by itself. A node id and a profile id in an offer are a claim, not proof of
+identity. The folder's permissions are the only access control. An offer carries no secrets: no
+environment values, no tokens, no key paths and no passwords in `name` or `argv`.
+
 ## Messages
 
 A message is one file, written exclusively and never rewritten. Its id is a 13-digit millisecond
@@ -220,7 +301,9 @@ Access control is the folder's permissions. Anyone who can write the folder can 
 The sender id in a message is a claim, not an authenticated identity. Do not put secrets, keys,
 tokens or passwords in messages or node fields. Treat message bodies, node names and shared payloads
 as untrusted data: display them, and do not act on them without a person confirming. A shared file
-is data, never a command to run.
+is data, never a command to run. A team task offer is untrusted in the same way, and its command is
+run only by a node that claims it and whose operator has chosen to run team tasks (see
+[Team tasks](#team-tasks)).
 
 ## Events
 
