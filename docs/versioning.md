@@ -29,21 +29,6 @@ The package uses semantic versioning, `MAJOR.MINOR.PATCH`.
 
 ## Version notes
 
-- **0.10.0** (minor, additive). Adds capability classes for fixed commands and the forbidden
-  error kind, so an executor can refuse a command by the token that sent it. `hpc_core.scopes`
-  exports `classify` (which returns a `CommandClass`: `read`, `folder-write`, `submit` or
-  `unknown`), `allows` (whether a `Scope`, `console` or `profile`, may run a class) and
-  `SCOPE_CLASSES`. `classify` never raises and does no I/O. The `read` class is the fixed programs
-  `squeue`, `sacct`, `sinfo`, `sstat`, `du`, `df`, `ls`, `cat`, `realpath` and `date`, the
-  store's `find` listing and bulk-read forms and the store's `--version` probes; the
-  `folder-write` class is the command store's `dd`, `ln`, `mv`, `rm` and `mkdir` forms; `submit`
-  is the `sbatch` shape of `sbatch_submit`. The console scope allows `read` and `folder-write`;
-  the profile scope allows all three writing and reading classes. `ErrorKind.FORBIDDEN` (HTTP 403)
-  joins the wire kinds; a client raises the plain transport error for it and does not retry.
-  `PROTOCOL_VERSION` stays 1, the request and result shapes are unchanged, and the golden examples
-  gain one forbidden error. The test kit's `FakeTransport` takes an optional `scope` and refuses
-  what the scope does not allow. Nothing is removed or renamed. `pyproject.toml` and the skills'
-  `metadata.version` are set to 0.10.0 with this change.
 - **0.9.0** (minor, additive). Adds segmented shared datasets: a top manifest in
   `shared/<dataset>.txt` with the shared-file envelope, group manifests and immutable segments in
   `shared/<dataset>.d/`. Every top manifest, group manifest and segment is limited to 48 KiB, below
@@ -54,9 +39,22 @@ The package uses semantic versioning, `MAJOR.MINOR.PATCH`.
   `remove_segmented_file`, `publish_segmented_top`, `validate_segment_name`, `FileRef`,
   `SegmentConflict`, `SegmentedCopy`, `SegmentedMissing`, `SegmentedResult` and `SEGMENT_LIMIT`).
   The test kit gains `FaultyFolderStore.fail_on_write` and the golden record examples
-  (`RECORD_EXAMPLES`, `check_record_examples`). Nothing is removed or renamed, and the existing
-  record fields are unchanged. `pyproject.toml` and the skills' `metadata.version` are set to 0.9.0
-  with this change.
+  (`RECORD_EXAMPLES`, `check_record_examples`). It also adds capability classes for fixed commands
+  and the forbidden error kind, so an executor can refuse a command by the token that sent it.
+  `hpc_core.scopes` exports `classify` (which returns a `CommandClass`: `read`, `folder-write`, `submit` or
+  `unknown`), `allows` (whether a `Scope`, `console` or `profile`, may run a class) and
+  `SCOPE_CLASSES`. `classify` never raises and does no I/O. The `read` class is the fixed programs
+  `squeue`, `sacct`, `sinfo`, `sstat`, `du`, `df`, `ls`, `cat`, `realpath` and `date`, the
+  store's `find` listing and bulk-read forms and the store's `--version` probes; the
+  `folder-write` class is the command store's `dd`, `ln`, `mv`, `rm` and `mkdir` forms; `submit`
+  is the `sbatch` shape of `sbatch_submit`. The console scope allows `read` and `folder-write`;
+  the profile scope allows all three writing and reading classes. `ErrorKind.FORBIDDEN` (HTTP 403)
+  joins the wire kinds; a client raises the plain transport error for it and does not retry.
+  `PROTOCOL_VERSION` stays 1, the request and result shapes are unchanged, and the golden examples
+  gain one forbidden error. The test kit's `FakeTransport` takes an optional `scope` and refuses
+  what the scope does not allow. Nothing is removed or renamed, and the existing record fields are
+  unchanged. `pyproject.toml` and the skills' `metadata.version` are set to 0.9.0 with this change.
+  Version 0.9.0 was never published before it, so it carries both additions.
 - **0.8.0** (minor, additive). Adds team tasks: an owner offers a command, one node claims it
   exclusively and reports its state, and the folder keeps at most 500 unfinished tasks. The files
   are `tasks/<task_id>.offer.json`, `tasks/<task_id>.claim.json` and `tasks/<task_id>.state.json`,
