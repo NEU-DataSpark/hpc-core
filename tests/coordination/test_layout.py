@@ -163,3 +163,37 @@ def test_tasks_is_not_an_initialised_subfolder() -> None:
     folder = MemoryFolderStore()
     init_layout(folder, "team")
     assert "tasks" not in folder.list_subdirs("_cluster")
+
+
+@pytest.mark.parametrize("value", ["../s", "S1", "", "x" * 60, "1s", "a_b", "a.b"])
+def test_unsafe_segment_names_are_refused_with_the_rule(value: str) -> None:
+    with pytest.raises(ValidationError, match="must be 1 to 48 lower-case letters"):
+        layout.validate_segment_name(value)
+
+
+def test_segment_names_of_one_and_of_48_characters_are_accepted() -> None:
+    assert layout.validate_segment_name("s") == "s"
+    assert layout.validate_segment_name("g-" + "a" * 46) == "g-" + "a" * 46
+
+
+def test_segmented_paths_sit_beside_the_top_manifest() -> None:
+    assert layout.shared_path("workload-history") == "_cluster/shared/workload-history.txt"
+    assert layout.segmented_dir("workload-history") == "_cluster/shared/workload-history.d"
+    assert (
+        layout.segment_path("workload-history", "s-1-2-abcdef12")
+        == "_cluster/shared/workload-history.d/s-1-2-abcdef12.txt"
+    )
+
+
+def test_a_segmented_path_builder_refuses_an_unsafe_name_before_building_a_path() -> None:
+    with pytest.raises(ValidationError):
+        layout.segment_path("workload-history", "../s")
+    with pytest.raises(ValidationError):
+        layout.segmented_dir("Workload")
+
+
+def test_the_segment_limit_is_48_kib_below_the_executor_input_limit() -> None:
+    from hpc_core.transport.protocol import MAX_INPUT_BYTES
+
+    assert layout.SEGMENT_LIMIT == 48 * 1024
+    assert layout.SEGMENT_LIMIT < MAX_INPUT_BYTES

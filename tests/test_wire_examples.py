@@ -6,7 +6,9 @@ import dataclasses
 import json
 from typing import Any, NoReturn
 
+from hpc_core.coordination.records import SegmentRecord
 from hpc_core.testing import REFERENCE_WIRE_CODEC, WireCodec, check_wire_conformance
+from hpc_core.testing.wire_examples import RECORD_EXAMPLES, check_record_examples
 from hpc_core.transport import CommandRequest, CommandResult, TransportError, wire
 
 
@@ -69,3 +71,30 @@ def test_a_wrong_reader_names_each_disagreement() -> None:
     problems = check_wire_conformance(wrong)
     assert len(problems) == 2
     assert {problem.split(":", 1)[0] for problem in problems} == {"truncated_output", "timeout"}
+
+
+def test_the_segmented_record_examples_match_the_code() -> None:
+    assert check_record_examples() == []
+
+
+def test_an_example_whose_envelope_changed_fails_and_names_the_example() -> None:
+    name, record, golden = RECORD_EXAMPLES[2]
+    drifted = golden.replace('"collector_node_id"', '"node"', 1)
+    problems = check_record_examples(((name, record, drifted),))
+    assert problems == [
+        "segment: not written as the golden text",
+        "segment: the golden text does not decode to the example",
+    ]
+
+
+def test_a_golden_text_that_names_another_node_does_not_decode_to_the_example() -> None:
+    record = SegmentRecord(1, "workload-history", "alice-a1", {"rows": []})
+    golden = (
+        '{"collector_node_id":"bob-b2","dataset":"workload-history",'
+        '"payload":{"rows":[]},"schema_version":1}\n'
+    )
+    problems = check_record_examples((("segment", record, golden),))
+    assert problems == [
+        "segment: not written as the golden text",
+        "segment: the golden text does not decode to the example",
+    ]

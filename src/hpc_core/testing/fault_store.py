@@ -9,6 +9,9 @@ Each knob models one behaviour the protocol must survive, and is off by default:
   nothing) is listed;
 - ``refuse_hard_links``: exclusive create reports a refused hard link, not a false ``Exists``;
 - ``failures``: a queue of errors; each operation pops one and raises it (transient ESTALE or I/O).
+- ``fail_on_write``: the number of the write that fails, counting from 1. A write is a text write,
+  an exclusive create, a move, a removal or a tree removal. The failing write changes nothing, and
+  the writes before it stay in place, which is how a publish stopped half way is tested.
 
 Node clock skew is not a store property: a skewed node stamps its own record fields with its own
 clock (``NodeSession(clock=...)``), while liveness uses the folder's file times, so a test models
@@ -32,12 +35,20 @@ class FaultyFolderStore:
     rename_delay: float = 0.0
     refuse_hard_links: bool = False
     failures: list[Exception] = field(default_factory=list)
+    fail_on_write: int | None = None
+    writes: int = 0
     _renamed: dict[str, tuple[float, float | None]] = field(default_factory=dict)
     _cache: dict[str, tuple[float, Listing]] = field(default_factory=dict)
 
     def _fail_if_queued(self) -> None:
         if self.failures:
             raise self.failures.pop(0)
+
+    def _count_write(self) -> None:
+        self._fail_if_queued()
+        self.writes += 1
+        if self.fail_on_write is not None and self.writes == self.fail_on_write:
+            raise StoreError("the folder refused the write", kind="io")
 
     def _note_rename(self, path: str) -> None:
         try:
@@ -54,12 +65,12 @@ class FaultyFolderStore:
         return self.inner.read_text(path)
 
     def write_text(self, path: str, text: str) -> None:
-        self._fail_if_queued()
+        self._count_write()
         self._note_rename(path)
         self.inner.write_text(path, text)
 
     def create_exclusive(self, path: str, text: str) -> None:
-        self._fail_if_queued()
+        self._count_write()
         if self.refuse_hard_links:
             raise StoreError("the folder refused a hard link", kind="hard-link-refused")
         self.inner.create_exclusive(path, text)
@@ -103,16 +114,16 @@ class FaultyFolderStore:
         return FileEntry(entry.name, entry.modified - self.visibility_lag, entry.size)
 
     def move(self, source: str, target: str, *, replace: bool = True) -> None:
-        self._fail_if_queued()
+        self._count_write()
         self.inner.move(source, target, replace=replace)
         self._renamed[target] = (self.inner.now(), None)
 
     def remove(self, path: str) -> None:
-        self._fail_if_queued()
+        self._count_write()
         self.inner.remove(path)
 
     def remove_tree(self, path: str) -> None:
-        self._fail_if_queued()
+        self._count_write()
         self.inner.remove_tree(path)
 
     def make_dirs(self, path: str) -> None:

@@ -57,6 +57,18 @@
       "collector_node_id",
       "payload"
     ],
+    "group_manifest": [
+      "schema_version",
+      "dataset",
+      "collector_node_id",
+      "payload"
+    ],
+    "segment": [
+      "schema_version",
+      "dataset",
+      "collector_node_id",
+      "payload"
+    ],
     "task_offer": [
       "schema_version",
       "task_id",

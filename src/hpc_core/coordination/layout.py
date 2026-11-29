@@ -165,6 +165,31 @@ def shared_path(dataset: str) -> str:
     return f"{shared_dir()}/{validate_dataset(dataset)}.txt"
 
 
+# A segmented dataset (segmented-shared-datasets spec) keeps its group manifests and segments in
+# ``<dataset>.d`` beside its top manifest. Each file name is validated before any path is built.
+SEGMENT_LIMIT = 48 * 1024
+SEGMENTED_SUFFIX = ".d"
+SEGMENT_NAME_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,47}")
+SEGMENT_NAME_RULE = "must be 1 to 48 lower-case letters, digits or hyphens, starting with a letter"
+
+
+def validate_segment_name(name: object) -> str:
+    """Return a group manifest or segment name, or raise ValidationError naming the rule."""
+    if not isinstance(name, str) or SEGMENT_NAME_PATTERN.fullmatch(name) is None:
+        raise ValidationError(f"segment name {SEGMENT_NAME_RULE}")
+    return name
+
+
+def segmented_dir(dataset: str) -> str:
+    """The folder of a segmented dataset's group manifests and segments."""
+    return f"{shared_dir()}/{validate_dataset(dataset)}{SEGMENTED_SUFFIX}"
+
+
+def segment_path(dataset: str, name: str) -> str:
+    """The path of a group manifest or segment, named by its stem without the ``.txt`` suffix."""
+    return f"{segmented_dir(dataset)}/{validate_segment_name(name)}.txt"
+
+
 # Team tasks (team-task-exchange spec). Like ``shared``, the ``tasks`` folder is not in SUBFOLDERS:
 # only the first offer creates it. A task is three flat files named by its id.
 TASKS_FOLDER = "tasks"

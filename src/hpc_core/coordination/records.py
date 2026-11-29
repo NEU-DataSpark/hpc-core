@@ -7,6 +7,7 @@ a bad field: it returns ``Unreadable`` with a reason, so a listing can skip the 
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -21,6 +22,7 @@ from .layout import (
     MESSAGE_LIMIT,
     NODE_RECORD_LIMIT,
     PROFILE_RECORD_LIMIT,
+    SEGMENT_LIMIT,
     SHARED_RECORD_LIMIT,
     TASK_RECORD_LIMIT,
     TYPE_PATTERN,
@@ -68,6 +70,8 @@ REASON_NAME = "name-mismatch"
 REASON_EMPTY = "empty"
 # A share-queue field (a per-type limit, an accelerator name or a profile source) outside its rules.
 REASON_SHARE = "invalid-share-queue"
+# A segment or group manifest whose text does not match the digest or size its caller expects.
+REASON_DIGEST = "digest"
 
 
 class _ShareFieldError(ValueError):
@@ -161,6 +165,28 @@ class SharedRecord:
 
 
 @dataclass(frozen=True)
+class GroupManifestRecord:
+    """The envelope of one group manifest of a segmented dataset. Same fields as a shared file.
+    ``payload`` is opaque here, so the order of any list it holds is kept as written."""
+
+    schema_version: int
+    dataset: str
+    collector_node_id: str
+    payload: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class SegmentRecord:
+    """The envelope of one segment of a segmented dataset. Same fields as a shared file, with an
+    opaque payload; a segment is immutable once written (see ``segments``)."""
+
+    schema_version: int
+    dataset: str
+    collector_node_id: str
+    payload: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class TaskOffer:
     """A team task as its owner offers it. ``argv`` is an argument list, never a shell string."""
 
@@ -210,6 +236,8 @@ AnyRecord = (
     | LeaseRecord
     | MessageRecord
     | SharedRecord
+    | GroupManifestRecord
+    | SegmentRecord
     | TaskOffer
     | TaskClaim
     | TaskState
@@ -222,6 +250,8 @@ R = TypeVar(
     LeaseRecord,
     MessageRecord,
     SharedRecord,
+    GroupManifestRecord,
+    SegmentRecord,
     TaskOffer,
     TaskClaim,
     TaskState,
@@ -234,6 +264,8 @@ RECORD_LIMITS: dict[type[AnyRecord], int] = {
     MessageRecord: MESSAGE_LIMIT,
     ClusterManifest: NODE_RECORD_LIMIT,
     SharedRecord: SHARED_RECORD_LIMIT,
+    GroupManifestRecord: SEGMENT_LIMIT,
+    SegmentRecord: SEGMENT_LIMIT,
     TaskOffer: TASK_RECORD_LIMIT,
     TaskClaim: TASK_RECORD_LIMIT,
     TaskState: TASK_RECORD_LIMIT,
@@ -297,6 +329,11 @@ def encode(record: AnyRecord) -> str:
         validate_id(record.collector_node_id, "node id")
         if not isinstance(record.payload, dict):
             raise ValidationError("shared payload must be a JSON object")
+    if isinstance(record, GroupManifestRecord | SegmentRecord):
+        validate_dataset(record.dataset)
+        validate_id(record.collector_node_id, "node id")
+        if not isinstance(record.payload, dict):
+            raise ValidationError("segment payload must be a JSON object")
     if isinstance(record, TaskOffer | TaskClaim | TaskState):
         _check_task(record)
     if isinstance(record, LeaseRecord) and record.on_behalf_of is not None:
@@ -414,10 +451,24 @@ _ID_FIELD: dict[type[AnyRecord], str] = {
     MessageRecord: "message_id",
     ClusterManifest: "team_label",
     SharedRecord: "dataset",
+    GroupManifestRecord: "dataset",
+    SegmentRecord: "dataset",
     TaskOffer: "task_id",
     TaskClaim: "task_id",
     TaskState: "task_id",
 }
+
+
+def _segment_envelope(data: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
+    """The dataset, collector and opaque payload of a group manifest or segment."""
+    payload = data["payload"]
+    if not isinstance(payload, dict):
+        raise ValueError("payload must be an object")
+    return (
+        validate_dataset(data["dataset"]),
+        _ident(data["collector_node_id"], "node id"),
+        payload,
+    )
 
 
 def _from_data(record_type: type[R], data: dict[str, Any]) -> R:
@@ -490,6 +541,16 @@ def _from_data(record_type: type[R], data: dict[str, Any]) -> R:
             dataset=validate_dataset(data["dataset"]),
             collector_node_id=_ident(data["collector_node_id"], "node id"),
             payload=payload,
+        )
+    if record_type is GroupManifestRecord:
+        dataset, node_id, payload = _segment_envelope(data)
+        return GroupManifestRecord(  # type: ignore[return-value]
+            SCHEMA_VERSION, dataset, node_id, payload
+        )
+    if record_type is SegmentRecord:
+        dataset, node_id, payload = _segment_envelope(data)
+        return SegmentRecord(  # type: ignore[return-value]
+            SCHEMA_VERSION, dataset, node_id, payload
         )
     if record_type is ClusterManifest:
         return ClusterManifest(  # type: ignore[return-value]
@@ -590,3 +651,21 @@ def decode_task_state(text: str, expected_id: str | None = None) -> TaskState | 
 def decode_shared(text: str, expected_dataset: str | None = None) -> SharedRecord | Unreadable:
     """A shared dataset file. ``expected_dataset`` must equal the envelope's dataset when given."""
     return _build(SharedRecord, text, expected_dataset)
+
+
+def decode_group_manifest(
+    text: str, expected_dataset: str | None = None
+) -> GroupManifestRecord | Unreadable:
+    """A group manifest of a segmented dataset. ``expected_dataset`` must match when given."""
+    return _build(GroupManifestRecord, text, expected_dataset)
+
+
+def decode_segment(text: str, expected_dataset: str | None = None) -> SegmentRecord | Unreadable:
+    """A segment of a segmented dataset. ``expected_dataset`` must match when given."""
+    return _build(SegmentRecord, text, expected_dataset)
+
+
+def text_digest(text: str) -> tuple[str, int]:
+    """The SHA-256 hex digest and the byte size of the UTF-8 text, as a manifest lists them."""
+    data = text.encode("utf-8")
+    return hashlib.sha256(data).hexdigest(), len(data)

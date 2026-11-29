@@ -250,3 +250,77 @@ def _lease_data(**extra: object) -> dict[str, object]:
     data: dict[str, object] = json.loads(encode(LEASE))
     data.update(extra)
     return data
+
+
+SEGMENT_TEXT = (
+    '{"collector_node_id":"alice-a1","dataset":"workload-history",'
+    '"payload":{"rows":[]},"schema_version":1}\n'
+)
+
+
+@pytest.mark.parametrize("kind", ["segment", "group"])
+def test_segment_and_group_envelopes_round_trip(kind: str) -> None:
+    from hpc_core.coordination.records import (
+        GroupManifestRecord,
+        SegmentRecord,
+        decode_group_manifest,
+        decode_segment,
+    )
+
+    record_type = SegmentRecord if kind == "segment" else GroupManifestRecord
+    decoder = decode_segment if kind == "segment" else decode_group_manifest
+    record = record_type(1, "workload-history", "alice-a1", {"order": ["b", "a", "c"]})
+    text = encode(record)
+    assert decoder(text, "workload-history") == record
+    assert decoder(SEGMENT_TEXT, "workload-history") == record_type(
+        1, "workload-history", "alice-a1", {"rows": []}
+    )
+
+
+def test_segment_envelope_refuses_an_unsafe_dataset_before_encoding() -> None:
+    from hpc_core.coordination.records import SegmentRecord
+
+    with pytest.raises(ValidationError):
+        encode(SegmentRecord(1, "../x", "alice-a1", {}))
+    with pytest.raises(ValidationError):
+        encode(SegmentRecord(1, "workload-history", "alice-a1", []))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("not json\n", REASON_NOT_JSON),
+        (SEGMENT_TEXT.replace('"schema_version":1', '"schema_version":2'), REASON_VERSION),
+        (SEGMENT_TEXT.replace('"dataset":"workload-history"', '"dataset":"queue"'), REASON_NAME),
+    ],
+)
+def test_segment_text_that_cannot_be_used_is_unreadable(text: str, reason: str) -> None:
+    from hpc_core.coordination.records import decode_segment
+
+    assert decode_segment(text, "workload-history") == Unreadable(reason)
+
+
+def test_a_segment_for_another_dataset_is_unreadable_when_a_dataset_is_expected() -> None:
+    from hpc_core.coordination.records import decode_segment
+
+    assert decode_segment(SEGMENT_TEXT, "queue") == Unreadable(REASON_NAME)
+    assert decode_segment(SEGMENT_TEXT) != Unreadable(REASON_NAME)
+
+
+def test_a_60_kib_segment_is_refused_by_the_limit_it_names() -> None:
+    from hpc_core.coordination.records import SegmentRecord, decode_segment
+
+    big = SegmentRecord(1, "workload-history", "alice-a1", {"pad": "x" * (60 * 1024)})
+    with pytest.raises(ValidationError, match="48 KiB limit"):
+        encode(big)
+    too_large = SEGMENT_TEXT.replace('"rows":[]', '"pad":"' + "x" * (60 * 1024) + '"')
+    assert decode_segment(too_large, "workload-history") == Unreadable(REASON_TOO_LARGE)
+
+
+def test_the_digest_and_size_are_those_of_the_utf8_text() -> None:
+    import hashlib
+
+    from hpc_core.coordination.records import text_digest
+
+    text = 'x"é\n'
+    assert text_digest(text) == (hashlib.sha256(text.encode("utf-8")).hexdigest(), 5)

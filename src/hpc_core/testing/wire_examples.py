@@ -11,8 +11,17 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import NoReturn
+from typing import Any, NoReturn
 
+from ..coordination.records import (
+    GroupManifestRecord,
+    SegmentRecord,
+    SharedRecord,
+    decode_group_manifest,
+    decode_segment,
+    decode_shared,
+    encode,
+)
 from ..transport import wire
 from ..transport.protocol import (
     MAX_INPUT_BYTES,
@@ -247,4 +256,70 @@ def check_wire_conformance(codec: WireCodec) -> list[str]:
         else:
             problems.append(f"{name}: a request that must be refused was accepted")
 
+    return problems
+
+
+# The segmented-dataset records (segmented-shared-datasets spec). Each golden text is written out
+# by hand, in the canonical form the package writes: one line, keys sorted, no spaces. A text that
+# the code no longer writes, or no longer reads back to the same record, is a problem.
+_DIGEST = "a" * 64
+_CLUSTER_ID = "0123456789abcdef0123456789abcdef"
+
+RECORD_EXAMPLES: tuple[tuple[str, Any, str], ...] = (
+    (
+        "top_manifest",
+        SharedRecord(
+            1,
+            "workload-history",
+            "alice-a1",
+            {"cluster_id": _CLUSTER_ID, "entries": [{"month": "202601", "sha256": _DIGEST}]},
+        ),
+        '{"collector_node_id":"alice-a1","dataset":"workload-history",'
+        '"payload":{"cluster_id":"0123456789abcdef0123456789abcdef",'
+        f'"entries":[{{"month":"202601","sha256":"{_DIGEST}"}}]}},"schema_version":1}}\n',
+    ),
+    (
+        "group_manifest",
+        GroupManifestRecord(
+            1,
+            "workload-history",
+            "alice-a1",
+            {"entries": ["s-472000-472001-0a1b2c3d", "s-472002-472002-4e5f6a7b"]},
+        ),
+        '{"collector_node_id":"alice-a1","dataset":"workload-history",'
+        '"payload":{"entries":["s-472000-472001-0a1b2c3d","s-472002-472002-4e5f6a7b"]},'
+        '"schema_version":1}\n',
+    ),
+    (
+        "segment",
+        SegmentRecord(
+            1, "workload-history", "alice-a1", {"columns": ["hour_start"], "rows": [[1]]}
+        ),
+        '{"collector_node_id":"alice-a1","dataset":"workload-history",'
+        '"payload":{"columns":["hour_start"],"rows":[[1]]},"schema_version":1}\n',
+    ),
+)
+
+_RECORD_DECODERS: dict[type[Any], Callable[[str, str | None], Any]] = {
+    SharedRecord: decode_shared,
+    GroupManifestRecord: decode_group_manifest,
+    SegmentRecord: decode_segment,
+}
+
+
+def check_record_examples(
+    examples: tuple[tuple[str, Any, str], ...] = RECORD_EXAMPLES,
+) -> list[str]:
+    """One line per example the code no longer matches. An empty list means every example holds.
+
+    Each object must encode to the golden text exactly, and the golden text must decode back to the
+    same object for the dataset the example names.
+    """
+    problems: list[str] = []
+    for name, record, golden in examples:
+        if encode(record) != golden:
+            problems.append(f"{name}: not written as the golden text")
+        decoded = _RECORD_DECODERS[type(record)](golden, record.dataset)
+        if decoded != record:
+            problems.append(f"{name}: the golden text does not decode to the example")
     return problems
