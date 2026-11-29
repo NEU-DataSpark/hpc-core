@@ -124,3 +124,30 @@ hpc-core cluster profiles --file profiles.json
 The output holds `mode` and `profiles`, one object per entry with its `node_id` and, for a
 `single` set, `enabled` set to `true`. A refused file prints nothing on standard output, names the
 problem on standard error and exits with status 1.
+
+## Command classes and scopes
+
+Every fixed command the package builds belongs to one class, and an executor decides by the class
+of the command and by the scope of the token that sent it. `hpc_core.scopes.classify` returns one
+of four classes:
+
+| Class | What it contains |
+| --- | --- |
+| `read` | `squeue`, `sacct`, `sinfo`, `sstat`, `du`, `df`, `ls`, `cat`, `realpath` and `date`, with an optional `env LC_ALL=C` or `env TZ=UTC` and an optional `timeout` wrapper. The command store's `find` listing and bulk-read forms are `read` too. |
+| `folder-write` | The command store's file writes, each in its exact shape: `dd`, `ln`, `mv -f` or `mv -n`, `rm -f`, `rm -r -f` and `mkdir -p`. |
+| `submit` | The `sbatch` arguments of one team task, with the script on standard input. |
+| `unknown` | Everything else, including a malformed list. No scope allows it. |
+
+A wrapper does not change the class of the command it wraps. A look-alike such as `find -delete`, an
+`env` with another variable or an extra `mv` option is `unknown`.
+
+Two scopes use the classes:
+
+- **Console scope** (the `HPC_EXECUTOR_CONSOLE_TOKEN` of the executor): `read` and `folder-write`.
+  A console token cannot submit a job. It can still write files under the paths the command store
+  builds, which the team folder's own permissions and path rules bound.
+- **Profile scope** (the `HPC_EXECUTOR_TOKEN` of the executor): `read`, `folder-write` and
+  `submit`. Only a Profile node holds this token.
+
+An executor refuses a command outside its scope with the `forbidden` error (HTTP 403) before it takes
+a command slot, so a refused command never runs and is not retried.
