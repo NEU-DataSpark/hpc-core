@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hpc_core.contract
 import hpc_core.coordination
+import hpc_core.scopes
 import hpc_core.slurm
 import hpc_core.transport
 
@@ -49,6 +50,13 @@ EXPECTED_CONTRACT = {
     "validate_extended_job_id",
     "validate_job_id",
     "wait_seconds",
+}
+EXPECTED_SCOPES = {
+    "CommandClass",
+    "SCOPE_CLASSES",
+    "Scope",
+    "allows",
+    "classify",
 }
 EXPECTED_TRANSPORT = {
     "COMMANDS_PATH",
@@ -242,6 +250,10 @@ EXPECTED_SLURM = {
 
 def test_contract_public_names() -> None:
     assert set(hpc_core.contract.__all__) == EXPECTED_CONTRACT
+
+
+def test_scopes_public_names() -> None:
+    assert set(hpc_core.scopes.__all__) == EXPECTED_SCOPES
 
 
 def test_transport_public_names() -> None:

@@ -45,6 +45,7 @@ class ErrorKind(StrEnum):
     UNAUTHORIZED = "unauthorized"
     INVALID = "invalid"
     CONNECTION = "connection"
+    FORBIDDEN = "forbidden"
 
 
 # The HTTP status an executor answers with for each kind.
@@ -56,6 +57,7 @@ STATUS_BY_KIND: Final[Mapping[ErrorKind, int]] = MappingProxyType(
         ErrorKind.UNAUTHORIZED: 401,
         ErrorKind.INVALID: 422,
         ErrorKind.CONNECTION: 502,
+        ErrorKind.FORBIDDEN: 403,
     }
 )
 

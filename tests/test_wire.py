@@ -159,6 +159,7 @@ def test_every_error_kind_has_a_status() -> None:
     assert STATUS_BY_KIND[ErrorKind.UNAUTHORIZED] == 401
     assert STATUS_BY_KIND[ErrorKind.INVALID] == 422
     assert STATUS_BY_KIND[ErrorKind.CONNECTION] == 502
+    assert STATUS_BY_KIND[ErrorKind.FORBIDDEN] == 403
 
 
 def test_the_path_carries_the_protocol_version() -> None:

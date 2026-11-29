@@ -136,6 +136,12 @@ ERROR_EXAMPLES: tuple[tuple[str, ErrorBody, str, type[Exception]], ...] = (
         '{"kind":"connection","message":"the login node could not be reached"}',
         TransportError,
     ),
+    (
+        "forbidden",
+        ErrorBody(kind="forbidden", message="this token may not run this command"),
+        '{"kind":"forbidden","message":"this token may not run this command"}',
+        TransportError,
+    ),
 )
 
 

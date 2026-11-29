@@ -22,12 +22,18 @@ ALLOWED: dict[str, frozenset[str]] = {
     "slurm": frozenset({"contract", "transport"}),
     "coordination": frozenset({"contract", "transport"}),
     "cli": frozenset({"contract", "transport", "slurm", "coordination"}),
-    "testing": frozenset({"contract", "transport", "slurm", "coordination"}),
+    "testing": frozenset({"contract", "transport", "slurm", "coordination", "scopes"}),
+    # The classifier reads the builders' own shapes, so it may import slurm and coordination. It
+    # does no I/O and imports no transport implementation or executor.
+    "scopes": frozenset({"contract", "slurm", "coordination"}),
 }
 
 
 def _layer_of(path: Path) -> str | None:
     relative = path.relative_to(PACKAGE)
+    if relative.parts == ("scopes.py",):
+        # The capability classifier is a top-level module with its own rule, not a layer directory.
+        return "scopes"
     return relative.parts[0] if len(relative.parts) > 1 else None
 
 

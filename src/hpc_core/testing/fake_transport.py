@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ..coordination.store import Exists, NotFound, StoreError
+from ..scopes import Scope, allows, classify
 from ..transport.protocol import CommandResult, TransportError, TransportTimeout, check_input
+from ..transport.wire import ErrorBody, raise_for_error
 from .memory_store import MemoryFolderStore
 
 Reply = CommandResult | TransportTimeout | TransportError
@@ -29,12 +31,18 @@ class FakeTransport:
     TransportError, so a test cannot pass by accident. Output over ``max_output_bytes`` is cut and
     marked truncated, as a real transport would do. Standard input is recorded in ``inputs``,
     parallel to ``calls``, and never appears in an argument.
+
+    With a ``scope`` the fake refuses, as the executor does, every command whose class the scope
+    does not allow: it raises the ``forbidden`` transport error, and the command is recorded in
+    ``refused`` instead of ``calls``, because it did not run. Without a scope every command runs.
     """
 
-    def __init__(self, replies: Mapping[str, Reply]) -> None:
+    def __init__(self, replies: Mapping[str, Reply], *, scope: Scope | str | None = None) -> None:
         self._replies = dict(replies)
+        self._scope = None if scope is None else Scope(scope)
         self.calls: list[tuple[str, ...]] = []
         self.inputs: list[str | None] = []
+        self.refused: list[tuple[str, ...]] = []
 
     def run(
         self,
@@ -45,6 +53,11 @@ class FakeTransport:
         input: str | None = None,
     ) -> CommandResult:
         check_input(input)
+        if self._scope is not None and not allows(self._scope, classify(argv)):
+            self.refused.append(argv)
+            raise_for_error(
+                ErrorBody(kind="forbidden", message="this token may not run this command")
+            )
         self.calls.append(argv)
         self.inputs.append(input)
         reply = self._replies.get(program_of(argv))
