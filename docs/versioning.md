@@ -14,7 +14,8 @@ The package uses semantic versioning, `MAJOR.MINOR.PATCH`.
   `hpc_core.transport` and `hpc_core.slurm` (their `__all__`). A name not in those lists is an
   internal detail and may change in any release.
 - **Team folder records.** Every record of the team folder protocol (manifest, node, profile,
-  lease, message, and the task offer, claim and state) carries `schema_version`, which is `1` in this release. A change that renames,
+  lease, message, the task offer, claim and state, and the segmented dataset's group manifest and
+  segment) carries `schema_version`, which is `1` in this release. A change that renames,
   removes or changes the meaning of a field, or that changes its size limit or identifier rule,
   needs a new `schema_version`. A reader that meets a version it does not support reports the
   record as unreadable and skips it; it never guesses. The pinned field lists are in
@@ -28,6 +29,19 @@ The package uses semantic versioning, `MAJOR.MINOR.PATCH`.
 
 ## Version notes
 
+- **0.9.0** (minor, additive). Adds segmented shared datasets: a top manifest in
+  `shared/<dataset>.txt` with the shared-file envelope, group manifests and immutable segments in
+  `shared/<dataset>.d/`. Every top manifest, group manifest and segment is limited to 48 KiB, below
+  the executor's 64 KiB input, and the names follow a 1 to 48 character rule. The records are
+  `GroupManifestRecord` and `SegmentRecord` at record `schema_version` 1, decoded by
+  `decode_group_manifest` and `decode_segment`. The `hpc_core.coordination` names are new
+  (`write_segment`, `write_group_manifest`, `read_segment`, `read_group_manifest`,
+  `remove_segmented_file`, `publish_segmented_top`, `validate_segment_name`, `FileRef`,
+  `SegmentConflict`, `SegmentedCopy`, `SegmentedMissing`, `SegmentedResult` and `SEGMENT_LIMIT`).
+  The test kit gains `FaultyFolderStore.fail_on_write` and the golden record examples
+  (`RECORD_EXAMPLES`, `check_record_examples`). Nothing is removed or renamed, and the existing
+  record fields are unchanged. `pyproject.toml` and the skills' `metadata.version` are set to 0.9.0
+  with this change.
 - **0.8.0** (minor, additive). Adds team tasks: an owner offers a command, one node claims it
   exclusively and reports its state, and the folder keeps at most 500 unfinished tasks. The files
   are `tasks/<task_id>.offer.json`, `tasks/<task_id>.claim.json` and `tasks/<task_id>.state.json`,

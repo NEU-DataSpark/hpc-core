@@ -21,6 +21,7 @@ _cluster/
   inbox/<node_id>/<message_id>.json  pending messages
   inbox/<node_id>/done/<message_id>.json  acknowledged messages
   shared/<dataset>.txt      shared dataset files (the first publish creates the folder)
+  shared/<dataset>.d/<name>.txt  group manifests and segments of a segmented dataset
   tasks/<task_id>.offer.json  a team task offer (the first offer creates the folder)
   tasks/<task_id>.claim.json  the one claim of a task
   tasks/<task_id>.state.json  the state the claimer reports
@@ -57,6 +58,9 @@ Fields are sorted by name.
 | Lease | `schema_version`, `profile_id`, `slot`, `node_id`, `acquired_at`, `interval_seconds` | 16 KiB |
 | Message | `schema_version`, `message_id`, `type`, `from_node`, `to_node`, `created_at`, `expires_at`, `in_reply_to`, `body` | 64 KiB |
 | Shared dataset | `schema_version`, `dataset`, `collector_node_id`, `payload` | 1 MiB |
+| Segmented top manifest | `schema_version`, `dataset`, `collector_node_id`, `payload` | 48 KiB |
+| Group manifest | `schema_version`, `dataset`, `collector_node_id`, `payload` | 48 KiB |
+| Segment | `schema_version`, `dataset`, `collector_node_id`, `payload` | 48 KiB |
 | Task offer | `schema_version`, `task_id`, `owner_node_id`, `owner_profile_id`, `name`, `created_at`, `expires_at`, `workdir`, `argv`, `partition`, `cpus`, `gpus`, `time_limit_minutes`, `accelerator` | 16 KiB |
 | Task claim | `schema_version`, `task_id`, `claimer_node_id`, `claimer_profile_id`, `claimed_at` | 16 KiB |
 | Task state | `schema_version`, `task_id`, `state`, `updated_at`, `job_id`, `reason` | 16 KiB |
@@ -215,6 +219,46 @@ A node's own clock never decides whether a shared file is fresh.
 
 The election is advisory. A wrong or late answer costs at most one extra collection, and it never
 changes a lease, a limit or a message.
+
+## Segmented datasets
+
+A segmented dataset keeps more rows than one file can hold, and every file of it stays within the
+executor's standard input. Its top manifest is the shared dataset file `shared/<dataset>.txt`, so the
+election, the due check and the age of the file work on it as they do for any shared dataset. Its
+other files are in the folder `shared/<dataset>.d/`:
+
+- a **group manifest**, an index of segments that the writer replaces whole;
+- a **segment**, one batch of rows that the writer creates once and never changes.
+
+Both have the envelope of a shared file, with an opaque payload that this package does not read.
+For example, with placeholder ids and a placeholder segment name:
+
+```text
+{"collector_node_id":"alice-a1","dataset":"workload-history","payload":{"columns":["hour_start"],"rows":[[1]]},"schema_version":1}
+```
+
+- A group manifest or segment name is 1 to 48 lower-case letters, digits or hyphens, starting with a
+  letter. Any other name, such as `../s`, `S1`, an empty name or a name of 60 characters, is refused
+  before any file is read, written or removed.
+- Every top manifest, group manifest and segment is at most 48 KiB of UTF-8 text, which is below the
+  64 KiB standard input of the executor. A larger value is refused before any write, with an error
+  that names the 48 KiB limit, and the files that exist stay in place. The 1 MiB limit of a single
+  shared file is unchanged.
+- A segment is created exclusively. Writing the same text under an existing name succeeds and changes
+  nothing. Writing other text under an existing name is a conflict, and the existing file stays. Two
+  writers that create the same name at the same moment leave one whole file.
+- A group manifest is written under a dot-prefixed temporary name and renamed over the target. A
+  reader sees the previous manifest or the new one. A writer that stops before the rename leaves only
+  the temporary name, which readers never read. A list in the payload keeps the order the writer gave.
+- A write returns the SHA-256 digest and the byte size of its text. A reader given that digest and size
+  checks the text against them. A mismatch is *unreadable* with the reason `digest`, and no payload is
+  returned.
+- A read reports a file as *missing* when its name is not listed in the folder, as *unreadable* when
+  its text is not a valid record of this version for the dataset, and raises a store error when the
+  folder cannot be reached. A read writes nothing.
+- A named group manifest or segment can be removed. A name that does not exist is not an error, and
+  removing a file changes no other file. The top manifest and other datasets are not touched.
+- The ages of shared datasets list each top manifest once. The `.d` folders are not listed as datasets.
 
 ## Team tasks
 
