@@ -305,3 +305,83 @@ def test_a_beat_writes_the_collector_mark_and_only_this_nodes_record(
 def test_the_mark_must_be_a_boolean_in_the_identity() -> None:
     with pytest.raises(ValidationError, match="true or false"):
         NodeIdentity("alice-console-a1", "alice", "console", shared_collector=1)  # type: ignore[arg-type]
+
+
+def test_a_record_at_the_retention_boundary_stays_and_one_second_over_is_removed(
+    store: MemoryFolderStore, clock: ManualClock
+) -> None:
+    _session(store, clock, identity=_identity("edge-node-1")).register()
+    clock.advance(3600)
+    assert prune(store, retention_seconds=3600).nodes_removed == 0
+    clock.advance(1)
+    assert prune(store, retention_seconds=3600).nodes_removed == 1
+
+
+def test_a_stale_record_stays_under_a_retention_shorter_than_the_offline_threshold(
+    store: MemoryFolderStore, clock: ManualClock
+) -> None:
+    _session(store, clock, identity=_identity("stale-node-1")).register()
+    clock.advance(900)  # 60-second interval: past 3 intervals, within 20, so stale and not offline
+    assert prune(store, retention_seconds=600).nodes_removed == 0
+    assert [view.record.node_id for view in discover(store).nodes] == ["stale-node-1"]
+
+
+def test_an_unreadable_record_and_its_inbox_are_kept(
+    store: MemoryFolderStore, clock: ManualClock
+) -> None:
+    init_layout(store, "team")
+    store.write_text(layout.node_path("broken-node-1"), "{not json")
+    store.make_dirs(layout.inbox_dir("broken-node-1"))
+    store.write_text(f"{layout.inbox_dir('broken-node-1')}/note.json", "{}")
+    clock.advance(9 * 24 * 3600)
+    result = prune(store)
+    assert (result.nodes_removed, result.inboxes_removed) == (0, 0)
+    assert store.read_text(layout.node_path("broken-node-1")) == "{not json"
+    assert len(store.list_dir(layout.inbox_dir("broken-node-1")).entries) == 1
+
+
+def test_a_kept_node_keeps_its_record_and_its_inbox(
+    store: MemoryFolderStore, clock: ManualClock
+) -> None:
+    _session(store, clock, identity=_identity("keep-node-1")).register()
+    store.make_dirs(layout.inbox_dir("keep-node-1"))
+    store.write_text(f"{layout.inbox_dir('keep-node-1')}/note.json", "{}")
+    clock.advance(9 * 24 * 3600)
+    result = prune(store, keep={"keep-node-1"})
+    assert (result.nodes_removed, result.inboxes_removed) == (0, 0)
+    assert [view.record.node_id for view in discover(store).nodes] == ["keep-node-1"]
+    store.remove(layout.node_path("keep-node-1"))
+    assert prune(store, keep={"keep-node-1"}).inboxes_removed == 0
+    assert prune(store).inboxes_removed == 1
+
+
+def test_an_orphan_inbox_is_removed_only_when_every_file_is_older_than_the_retention(
+    store: MemoryFolderStore, clock: ManualClock
+) -> None:
+    init_layout(store, "team")
+    store.make_dirs(layout.inbox_dir("ghost-node-1"))
+    store.write_text(f"{layout.inbox_dir('ghost-node-1')}/old.json", "{}")
+    clock.advance(3600)
+    store.write_text(f"{layout.inbox_dir('ghost-node-1')}/new.json", "{}")
+    clock.advance(3600)  # old.json is 2 hours old, new.json is 1 hour old
+    assert prune(store, retention_seconds=3600).inboxes_removed == 0
+    clock.advance(1)  # new.json is now over the retention too
+    assert prune(store, retention_seconds=3600).inboxes_removed == 1
+
+
+def test_the_default_call_keeps_seven_days_and_no_node(
+    store: MemoryFolderStore, clock: ManualClock
+) -> None:
+    _session(store, clock, identity=_identity("default-node-1")).register()
+    clock.advance(7 * 24 * 3600)
+    assert prune(store).nodes_removed == 0
+    clock.advance(1)
+    assert prune(store).nodes_removed == 1
+
+
+@pytest.mark.parametrize("value", [0, -1, True, 1.5, "3600"])
+def test_a_retention_that_is_not_a_positive_whole_number_is_refused(
+    store: MemoryFolderStore, value: object
+) -> None:
+    with pytest.raises(ValidationError):
+        prune(store, retention_seconds=value)  # type: ignore[arg-type]

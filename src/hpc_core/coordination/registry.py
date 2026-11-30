@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import secrets
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 
 from ..contract.identifiers import ValidationError
@@ -513,9 +513,31 @@ class PruneResult:
     inboxes_removed: int
 
 
-def prune(store: FolderStore) -> PruneResult:
-    """Remove node records offline for more than 7 days, then the inboxes of nodes that have no
-    record left and whose files are all older than 7 days. Nothing else is removed."""
+def check_retention(retention_seconds: int) -> int:
+    if (
+        isinstance(retention_seconds, bool)
+        or not isinstance(retention_seconds, int)
+        or retention_seconds <= 0
+    ):
+        raise ValidationError("prune retention must be a positive whole number of seconds")
+    return retention_seconds
+
+
+def prune(
+    store: FolderStore,
+    *,
+    retention_seconds: int = PRUNE_AGE_SECONDS,
+    keep: Collection[str] = (),
+) -> PruneResult:
+    """Remove node records offline for more than ``retention_seconds``, then the inboxes of nodes
+    that have no record left and whose files are all older than ``retention_seconds``.
+
+    Records and inboxes of the node ids in ``keep`` are never removed. Unreadable records and
+    ``online`` or ``stale`` records stay. Nothing else is removed. The default keeps the seven-day
+    retention and keeps no node.
+    """
+    check_retention(retention_seconds)
+    kept = frozenset(keep)
     nodes_dir = subfolder_path("nodes")
     nodes_removed = 0
     try:
@@ -530,19 +552,19 @@ def prune(store: FolderStore) -> PruneResult:
             stem = entry.name[: -len(NODE_SUFFIX)] if entry.name.endswith(NODE_SUFFIX) else ""
             remaining.add(stem)
             record = decode_node(texts.get(entry.name, ""), expected_id=stem or None)
-            if isinstance(record, Unreadable):
+            if isinstance(record, Unreadable) or record.node_id in kept:
                 continue
             age = _age_of(listing.now, entry.modified)
-            if classify(age, record.interval_seconds) == OFFLINE and age > PRUNE_AGE_SECONDS:
+            if classify(age, record.interval_seconds) == OFFLINE and age > retention_seconds:
                 store.remove(layout.node_path(record.node_id))
                 remaining.discard(stem)
                 nodes_removed += 1
                 events.emit(events.NODE_PRUNED, node_id=record.node_id, kind="record")
-    inboxes_removed = _prune_inboxes(store, remaining)
+    inboxes_removed = _prune_inboxes(store, remaining | kept, retention_seconds)
     return PruneResult(nodes_removed, inboxes_removed)
 
 
-def _prune_inboxes(store: FolderStore, live_nodes: set[str]) -> int:
+def _prune_inboxes(store: FolderStore, protected: set[str], retention_seconds: int) -> int:
     inbox = subfolder_path("inbox")
     try:
         names = store.list_subdirs(inbox)
@@ -554,7 +576,7 @@ def _prune_inboxes(store: FolderStore, live_nodes: set[str]) -> int:
             layout.validate_id(name, "node id")
         except ValidationError:
             continue
-        if name in live_nodes:
+        if name in protected:
             continue
         now = store.now()
         old = True
@@ -563,7 +585,7 @@ def _prune_inboxes(store: FolderStore, live_nodes: set[str]) -> int:
                 files = store.list_dir(folder, hidden=True)
             except NotFound:
                 continue
-            if any(now - item.modified <= PRUNE_AGE_SECONDS for item in files.entries):
+            if any(now - item.modified <= retention_seconds for item in files.entries):
                 old = False
                 break
         if old:

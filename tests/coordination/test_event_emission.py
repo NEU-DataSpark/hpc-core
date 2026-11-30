@@ -284,3 +284,16 @@ def test_the_shared_events_carry_ids_and_counts(caplog: pytest.LogCaptureFixture
             assert value is None or isinstance(value, (bool, int, float, str))
             if isinstance(value, str):
                 assert "/" not in value and "\\" not in value and "=" not in value
+
+
+def test_pruning_with_a_custom_retention_emits_node_pruned_once_per_removal(
+    store: MemoryFolderStore, clock: ManualClock, caplog: pytest.LogCaptureFixture
+) -> None:
+    init_layout(store, "team")
+    _session(store, clock, "alice-console-a1").register()
+    store.make_dirs(layout.inbox_dir("ghost-node-1"))
+    store.write_text(f"{layout.inbox_dir('ghost-node-1')}/old.json", "{}")
+    clock.advance(2 * 3600)
+    result = prune(store, retention_seconds=3600)
+    assert (result.nodes_removed, result.inboxes_removed) == (1, 1)
+    assert _events_of(caplog).count("node.pruned") == 2
