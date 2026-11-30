@@ -1,8 +1,8 @@
 """Shared datasets: one collector chosen from discovery, and one plain-text file per dataset.
 
 A dataset file is ``_cluster/shared/<dataset>.txt``: one JSON envelope around a payload this package
-does not read (see ``records.SharedRecord``). The collector is the smallest id among the nodes that
-discovery reports ``online`` and marked as candidates, so every node computes the same answer from
+does not read (see ``records.SharedRecord``). The collector is the smallest id among the collector
+nodes that discovery reports ``online``, so every node computes the same answer from
 the same records and nothing extra is written. A due check uses the folder's own clock and the
 file's time, so a node's clock never decides freshness. Nothing here runs a scheduler command or
 knows what a payload holds: the console and the skill decide what to collect and what may be shared.
@@ -18,7 +18,7 @@ from typing import Any
 
 from ..contract.identifiers import ValidationError
 from . import events, layout
-from .records import SCHEMA_VERSION, SharedRecord, Unreadable, decode_shared, encode
+from .records import KIND_COLLECTOR, SCHEMA_VERSION, SharedRecord, Unreadable, decode_shared, encode
 from .registry import ONLINE, Discovery
 from .store import FolderStore, NotFound, StoreError
 
@@ -50,11 +50,17 @@ def _age(now: float, modified: float) -> float:
 
 
 def elect_collector(discovery: Discovery) -> str | None:
-    """The smallest node id among online candidates, or None when no candidate is online."""
+    """The smallest node id among online collector nodes, or None when none is online.
+
+    Only a node record of kind ``collector`` can be elected: a console, a skill or a command-line
+    node is never a candidate, whatever its id and whatever it marks.
+    """
     candidates = [
         view.record.node_id
         for view in discovery.nodes
-        if view.state == ONLINE and view.record.shared_collector
+        if view.state == ONLINE
+        and view.record.kind == KIND_COLLECTOR
+        and view.record.shared_collector
     ]
     return min(candidates) if candidates else None
 

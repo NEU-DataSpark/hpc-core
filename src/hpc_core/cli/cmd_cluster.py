@@ -28,7 +28,14 @@ from ..coordination.limits import set_limit, set_share_queue, usage
 from ..coordination.messages import SendRefused, acknowledge, pending, send
 from ..coordination.profile import parse_share_queue, resolve
 from ..coordination.profile_mode import parse_profile_set
-from ..coordination.records import KINDS, ProfileRecord, Unreadable, decode_node, decode_profile
+from ..coordination.records import (
+    KIND_COLLECTOR,
+    KINDS,
+    ProfileRecord,
+    Unreadable,
+    decode_node,
+    decode_profile,
+)
 from ..coordination.registry import (
     OUTCOME_CONFLICT,
     OUTCOME_FAILED,
@@ -387,7 +394,8 @@ def _node(parser: argparse.ArgumentParser, *, required_kind: bool) -> None:
     parser.add_argument(
         "--kind",
         required=required_kind,
-        choices=KINDS,
+        # A collector is written by its own service, never by this command.
+        choices=tuple(kind for kind in KINDS if kind != KIND_COLLECTOR),
         default=None,
         help="what kind of node this is",
     )

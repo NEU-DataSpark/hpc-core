@@ -98,7 +98,7 @@ def test_an_oversized_record_is_refused_on_write_and_unreadable_on_read() -> Non
 
 
 def test_kind_is_a_closed_set() -> None:
-    assert KINDS == ("console", "skill", "cli")
+    assert KINDS == ("console", "skill", "cli", "collector")
     data = json.loads(encode(NODE))
     data["kind"] = "robot"
     assert decode_node(json.dumps(data)) == Unreadable("invalid-field")

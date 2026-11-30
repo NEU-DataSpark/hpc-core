@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from . import layout
 from .limits import read_profile
 from .records import (
+    KIND_COLLECTOR,
     REASON_NAME,
     REASON_SHARE,
     REASON_VERSION,
@@ -198,7 +199,10 @@ def _leases_and_profiles(store: FolderStore) -> list[CheckResult]:
             for accelerator, held in counts.typed_valid.items()
         )
         stale += counts.stale > 0
-        without_nodes += not any(view.record.profile_id == profile_id for view in nodes)
+        without_nodes += not any(
+            view.record.profile_id == profile_id and view.record.kind != KIND_COLLECTOR
+            for view in nodes
+        )
     return [
         _count(
             "lease.over_limit",

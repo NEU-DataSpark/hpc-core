@@ -26,6 +26,7 @@ from dataclasses import dataclass
 
 from . import events, layout
 from .records import (
+    KIND_COLLECTOR,
     SCHEMA_VERSION,
     LeaseRecord,
     ProfileRecord,
@@ -550,7 +551,11 @@ def usage(store: FolderStore, profile_id: str) -> ProfileUsage:
         1 for item in items if item.valid and item.record and item.record.accelerator is None
     )
     stale = sum(1 for item in items if item.record is not None and not item.valid)
-    views = [view for view in discover(store).nodes if view.record.profile_id == profile_id]
+    views = [
+        view
+        for view in discover(store).nodes
+        if view.record.profile_id == profile_id and view.record.kind != KIND_COLLECTOR
+    ]
     return ProfileUsage(
         profile_id=profile_id,
         limit=profile.concurrency_limit,

@@ -41,7 +41,11 @@ from .layout import (
 
 SCHEMA_VERSION = 1
 SUPPORTED_VERSIONS: frozenset[int] = frozenset({SCHEMA_VERSION})
-KINDS: tuple[str, ...] = ("console", "skill", "cli")
+# A node record says what kind of node wrote it. ``collector`` is the node that collects and
+# publishes the shared datasets (see registry.collector_identity): it holds no profile, quota, pin
+# or lease. The other kinds are slot holders or clients and are never elected as the collector.
+KIND_COLLECTOR = "collector"
+KINDS: tuple[str, ...] = ("console", "skill", "cli", KIND_COLLECTOR)
 MIN_INTERVAL_SECONDS = 30
 DEFAULT_INTERVAL_SECONDS = 60
 # Where a node's effective limits come from: its explicit values, or the account quota alone.

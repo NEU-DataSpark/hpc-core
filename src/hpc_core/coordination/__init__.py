@@ -74,6 +74,7 @@ from .profile_mode import (
     parse_profile_set,
 )
 from .records import (
+    KIND_COLLECTOR,
     KINDS,
     SCHEMA_VERSION,
     SUPPORTED_VERSIONS,
@@ -114,6 +115,7 @@ from .registry import (
     NodeView,
     PruneResult,
     classify,
+    collector_identity,
     discover,
     ensure_profile,
     init_layout,
@@ -181,6 +183,7 @@ from .tasks import cleanup as cleanup_tasks
 __all__ = [
     "EVENTS",
     "GRANTED",
+    "KIND_COLLECTOR",
     "KINDS",
     "DISPLAY_NAME_MAX",
     "LIMIT_MAX",
@@ -270,6 +273,7 @@ __all__ = [
     "delivery_state",
     "discover",
     "effective_limits",
+    "collector_identity",
     "elect_collector",
     "encode",
     "ensure_profile",

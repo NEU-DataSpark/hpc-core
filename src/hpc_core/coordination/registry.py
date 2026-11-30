@@ -19,6 +19,7 @@ from .layout import PRUNE_AGE_SECONDS, subfolder_path, validate_share_queue
 from .profile import check_against_account, resolve
 from .records import (
     DEFAULT_INTERVAL_SECONDS,
+    KIND_COLLECTOR,
     KINDS,
     MIN_INTERVAL_SECONDS,
     SCHEMA_VERSION,
@@ -106,9 +107,40 @@ class NodeIdentity:
         layout.validate_limit(self.concurrency_limit)
         if not isinstance(self.shared_collector, bool):
             raise ValidationError("shared collector mark must be true or false")
+        if self.kind == KIND_COLLECTOR:
+            # A collector holds no slots: it is always a candidate and carries no explicit quota.
+            if not self.shared_collector:
+                raise ValidationError("a collector node must carry the shared collector mark")
+            if self.node_quota:
+                raise ValidationError("a collector node holds no quota")
         if self.node_quota is not None:
             folded = validate_share_queue(dict(self.node_quota))
             object.__setattr__(self, "node_quota", folded or None)
+
+
+def collector_identity(
+    node_id: str,
+    *,
+    display_name: str = "",
+    machine: str = "",
+    software_version: str = "",
+    interval_seconds: int = DEFAULT_INTERVAL_SECONDS,
+) -> NodeIdentity:
+    """The identity of a collector node: kind ``collector``, the collector mark and no quota.
+
+    The record needs a profile id, and the collector's own node id stands in for it. No profile
+    record is ever written for it, so it counts in no profile's slots, nodes or leases.
+    """
+    return NodeIdentity(
+        node_id=node_id,
+        profile_id=node_id,
+        kind=KIND_COLLECTOR,
+        display_name=display_name,
+        machine=machine,
+        software_version=software_version,
+        interval_seconds=interval_seconds,
+        shared_collector=True,
+    )
 
 
 @dataclass(frozen=True)
@@ -261,7 +293,11 @@ class NodeSession:
         self, count: int, node_quota: dict[str, int] | None, account: Mapping[str, int]
     ) -> NodeRecord:
         identity = self.identity
-        resolved = resolve(account, node_quota)
+        if identity.kind == KIND_COLLECTOR:
+            # No quota, limits or profile source: the node's own facts and the collector mark.
+            resolved = resolve({}, None)
+        else:
+            resolved = resolve(account, node_quota)
         # A session that never joined here has no start time yet. An empty one would make the
         # record unreadable, and the node would drop out of discovery; this write's time stands in.
         started_at = self.started_at or time_text(self.clock())
@@ -324,6 +360,8 @@ class NodeSession:
 
     def _account(self) -> dict[str, int]:
         """The account quota per type from the profile record; empty when there is no record."""
+        if self.identity.kind == KIND_COLLECTOR:
+            return {}
         profile_id = self.identity.profile_id
         try:
             record = decode_profile(
@@ -371,15 +409,16 @@ class NodeSession:
             if node_quota is not None:
                 check_against_account(node_quota, account)
             init_layout(self.store)
-            profile = ensure_profile(
-                self.store,
-                self.identity.profile_id,
-                limit=self.identity.concurrency_limit,
-                node_id=self.identity.node_id,
-                clock=self.clock,
-            )
-            if isinstance(profile, Unreadable):
-                events.emit(events.RECORD_UNREADABLE, kind="profile", reason=profile.reason)
+            if self.identity.kind != KIND_COLLECTOR:
+                profile = ensure_profile(
+                    self.store,
+                    self.identity.profile_id,
+                    limit=self.identity.concurrency_limit,
+                    node_id=self.identity.node_id,
+                    clock=self.clock,
+                )
+                if isinstance(profile, Unreadable):
+                    events.emit(events.RECORD_UNREADABLE, kind="profile", reason=profile.reason)
             if self._live_other():
                 events.emit(events.NODE_CONFLICT, node_id=self.identity.node_id)
                 return BeatResult(OUTCOME_CONFLICT, None, 0, self.heartbeat_count)

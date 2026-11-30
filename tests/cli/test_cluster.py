@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from hpc_core.coordination.registry import NodeIdentity, NodeSession
+from hpc_core.coordination.registry import NodeSession, collector_identity
 from hpc_core.coordination.shared import publish_shared
 from hpc_core.coordination.store import LocalFolderStore
 
@@ -393,7 +393,7 @@ def test_an_unreadable_profile_file_exits_2(run_cli: RunCli, tmp_path: Path) -> 
 
 def _mark_candidate(root: str, node: str) -> None:
     """A console that can collect writes its own marked record. The CLI does not set the mark."""
-    identity = NodeIdentity(node, node.split("-", 1)[0], "console", shared_collector=True)
+    identity = collector_identity(node)
     assert NodeSession(LocalFolderStore(Path(root)), identity).register().outcome == "registered"
 
 

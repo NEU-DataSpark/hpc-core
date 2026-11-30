@@ -26,6 +26,7 @@ from hpc_core.coordination.registry import (
     Discovery,
     NodeIdentity,
     NodeSession,
+    collector_identity,
     discover,
     init_layout,
 )
@@ -71,12 +72,11 @@ def world(request: pytest.FixtureRequest) -> tuple[FolderStore, ManualClock]:
 def _join(
     store: FolderStore, clock: ManualClock, node: str, *, candidate: bool = True
 ) -> NodeSession:
-    identity = NodeIdentity(
-        node,
-        node.split("-", 1)[0],
-        "console",
-        interval_seconds=INTERVAL,
-        shared_collector=candidate,
+    # A candidate is a collector node. A non-candidate is a console that marks nothing.
+    identity = (
+        collector_identity(node, interval_seconds=INTERVAL)
+        if candidate
+        else NodeIdentity(node, node.split("-", 1)[0], "console", interval_seconds=INTERVAL)
     )
     session = NodeSession(store, identity, clock=clock.now)
     assert session.register().outcome == OUTCOME_REGISTERED
@@ -341,7 +341,7 @@ def test_the_real_folder_ages_a_file_by_its_own_time(tmp_path: Path) -> None:
     init_layout(store, "team")
     session = NodeSession(
         store,
-        NodeIdentity("alice-console-a1", "alice", "console", shared_collector=True),
+        collector_identity("alice-console-a1"),
     )
     assert session.register().outcome == OUTCOME_REGISTERED
     publish_shared(store, "queue", node_id="alice-console-a1", payload=PAYLOAD)
