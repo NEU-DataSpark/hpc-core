@@ -177,9 +177,7 @@ def test_oversized_input_is_refused_before_any_text_is_returned() -> None:
     oversized = "x" * (MAX_INPUT_BYTES + 1)
     returned: list[str] = []
     with pytest.raises(InputTooLarge):
-        request = CommandRequest(
-            argv=("dd",), timeout=5, max_output_bytes=10, input=oversized
-        )
+        request = CommandRequest(argv=("dd",), timeout=5, max_output_bytes=10, input=oversized)
         returned.append(encode_request(request))
     assert returned == []
 

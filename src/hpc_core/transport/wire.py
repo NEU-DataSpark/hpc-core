@@ -183,9 +183,7 @@ def decode_result(text: str) -> CommandResult:
         raise WireFormatError("exit_status must be a whole number")
     if not isinstance(truncated, bool):
         raise WireFormatError("truncated must be true or false")
-    return CommandResult(
-        stdout=stdout, stderr=stderr, exit_status=exit_status, truncated=truncated
-    )
+    return CommandResult(stdout=stdout, stderr=stderr, exit_status=exit_status, truncated=truncated)
 
 
 def encode_error(body: ErrorBody) -> str:
