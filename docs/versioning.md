@@ -29,6 +29,15 @@ The package uses semantic versioning, `MAJOR.MINOR.PATCH`.
 
 ## Version notes
 
+- **0.10.0** (minor, additive). Adds the `collector` node kind. `KINDS` gains `collector`, and
+  `collector_identity` builds the identity of a node that collects and publishes the shared datasets:
+  kind `collector`, the shared collector mark always set, no quota. A `NodeSession` for it writes only
+  the node record (no profile record, no limits, no node quota, no lease), so it counts in no profile's
+  nodes or slots. `elect_collector` now reads `collector` records only: a console, skill or command-line
+  node is never elected, whatever its id and whatever it marks. A reader older than this release treats
+  a `collector` record as unreadable and skips it. The `cluster beat` command still offers only the
+  `console`, `skill` and `cli` kinds. Nothing is removed or renamed. `pyproject.toml` and the skills'
+  `metadata.version` are set to 0.10.0 with this change.
 - **0.9.0** (minor, additive). Adds segmented shared datasets: a top manifest in
   `shared/<dataset>.txt` with the shared-file envelope, group manifests and immutable segments in
   `shared/<dataset>.d/`. Every top manifest, group manifest and segment is limited to 48 KiB, below
