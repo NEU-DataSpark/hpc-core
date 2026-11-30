@@ -85,9 +85,16 @@ The interval is the seconds between beats: 60 by default, and never less than 30
 | `stale` | more than 3 intervals, at most 20 |
 | `offline` | more than 20 intervals |
 
-A node record more than 7 days old is removed by `prune`. Its inbox is removed only when the node
-record is gone and every file in the inbox is more than 7 days old. Registration with a live id held by another instance is a conflict and writes
-nothing. A crashed holder's id is taken over once its record is no longer live.
+`prune(store, *, retention_seconds=PRUNE_AGE_SECONDS, keep=())` removes a node record that is
+`offline` and more than `retention_seconds` old. `PRUNE_AGE_SECONDS` is 7 days (604800 seconds).
+A record that is `online` or `stale`, a record that cannot be read, and the record of any node id
+in `keep` stay. A node's inbox is removed only when the node record is gone, no node id in `keep`
+names it, and every file in the inbox is more than `retention_seconds` old. `retention_seconds` must
+be a positive whole number of seconds; any other value raises `ValidationError` before the folder
+is read. Called without arguments, `prune` keeps the 7-day retention and keeps no node.
+
+Registration with a live id held by another instance is a conflict and writes nothing. A crashed
+holder's id is taken over once its record is no longer live.
 
 ## Limits and leases
 
