@@ -9,7 +9,7 @@ import pytest
 from hpc_core.contract.identifiers import ValidationError
 from hpc_core.coordination import layout
 from hpc_core.coordination.limits import usage
-from hpc_core.coordination.records import KIND_COLLECTOR, KINDS, decode_node
+from hpc_core.coordination.records import KIND_COLLECTOR, KINDS, Unreadable, decode_node
 from hpc_core.coordination.registry import (
     OUTCOME_BEAT,
     OUTCOME_REGISTERED,
@@ -61,7 +61,7 @@ def test_the_collector_record_holds_its_facts_and_no_quota_pin_or_lease() -> Non
     store, clock = _world()
     _collector(store, clock)
     record = decode_node(store.read_text(layout.node_path("collector-a")), "collector-a")
-    assert not isinstance(record, str) and hasattr(record, "kind")
+    assert not isinstance(record, Unreadable)
     assert record.kind == "collector"
     assert record.shared_collector is True
     assert record.machine == "m1"
