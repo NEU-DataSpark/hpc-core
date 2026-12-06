@@ -1,22 +1,27 @@
 # hpc-core: assistant conventions
 
-- This repository is one Python distribution, `hpc-core`, with four layers and a test kit:
-  `hpc_core.contract` (parsing, run-report schema, metrics; no I/O), `hpc_core.transport`
-  (a protocol for running one fixed command), `hpc_core.slurm` (fixed Slurm command builders and
-  the adapter), `hpc_core.cli` (the `hpc-core` command and `python -m hpc_core`; offline, reads
-  files or standard input) and `hpc_core.testing` (fixtures, contract checks, fake transport).
-  The skills shipped as package data live in `src/hpc_core/skills/`.
-- Layer direction is enforced by `tests/test_layering.py`: `contract` imports only itself,
-  `transport` may import `contract`, `slurm` may import `contract` and `transport`, `cli` may
-  import `contract`, `transport` and `slurm`, and `testing` may import every layer except `cli`.
-  Nothing imports `cli`. The guard resolves relative imports too. Do not add an import that breaks
-  this.
+- This repository is one Python distribution, `hpc-core`, with four layers, a test kit and one
+  top-level module: `hpc_core.contract` (parsing, run-report schema, metrics; no I/O),
+  `hpc_core.transport` (a protocol for running one fixed command), `hpc_core.slurm` (fixed Slurm
+  command builders and the adapter), `hpc_core.coordination` (the team folder protocol: node
+  records, slot leases, messages, team tasks; files only), `hpc_core.cli` (the `hpc-core` command
+  and `python -m hpc_core`; offline, reads files or standard input) and `hpc_core.testing`
+  (fixtures, contract checks, fake transport). `hpc_core.scopes` classifies one fixed command as
+  `read`, `folder-write`, `submit` or `unknown`; it does no I/O. The skills shipped as package data
+  live in `src/hpc_core/skills/`.
+- Layer direction is enforced by `tests/test_layering.py`: `contract` imports only itself;
+  `transport` may import `contract`; `slurm` and `coordination` may import `contract` and
+  `transport`; `scopes` may import `contract`, `slurm` and `coordination`; `cli` may import
+  `contract`, `transport`, `slurm` and `coordination`; and `testing` may import every layer except
+  `cli`. Nothing imports `cli`. The guard resolves relative imports too. Do not add an import that
+  breaks this.
 - CLI conventions: the command line only builds, parses and prints. It never opens a connection or
   runs Slurm, and `commands` prints an argument list instead of running it. Standard output holds
   only JSON; messages go to standard error. Exit status: 0 success, 1 input read but not
   acceptable, 2 usage or argument error. A failed row is counted in `skipped` and never printed.
   The profile table is `hpc_core/cli/_profiles.py`, the one place the command line reads profile
-  names from. Do not import `hpc_core.testing` from `cli`.
+  names from. Do not import `hpc_core.testing` from `cli`. `cluster` works on the team folder given
+  by `--root`, and its error text never names that path or a host.
 - The command surface (every command, sub-command and option) is pinned in
   `tests/snapshots/cli_surface.txt`. After an intended change, regenerate it with
   `uv run python tests/test_cli_surface.py --write` and review the diff. Every `hpc-core` command

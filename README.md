@@ -17,6 +17,8 @@ formats again, and duplicate them.
 | Contract | `hpc_core.contract` | Scheduler output parsing (`squeue`, `sacct`, `sinfo`, `sstat`), the run-report CSV schema and its `schema_version`, metric calculations | None. Standard library only |
 | Transport | `hpc_core.transport` | A small interface to run a fixed command on the login node: argument tuple, timeout, output limit, exit status. The JSON wire contract for sending that command to an executor | Yes, one implementation per consumer. The wire contract is pure: no I/O |
 | Scheduler adapter | `hpc_core.slurm` | Builds the fixed, read-only Slurm commands and passes their output to the contract layer | Through the transport interface |
+| Team folder | `hpc_core.coordination` | The team folder protocol (`_cluster/`): node records and heartbeats, profile slot limits as leases, messages, team tasks and the folder check | Files in the team folder only, through a store. No network connection |
+| Capability classes | `hpc_core.scopes` | Classifies one fixed command as `read`, `folder-write`, `submit` or `unknown`, for the executor's scope check | None. Never raises |
 | Command line | `hpc_core.cli` | The `hpc-core` command: parses recorded output, checks run reports, prints fixed commands, installs the skills | Files and standard input only; never a connection |
 | Test kit | `hpc_core.testing` | Anonymised scheduler fixtures, golden run-reports, reader and writer contract checks, golden wire examples and their conformance check, a fake transport | None |
 
@@ -69,6 +71,8 @@ uv tool install "hpc-core==X.Y.Z"
 `hpc-core` (also `python -m hpc_core`) is offline. It reads recorded scheduler output or a run
 report from a file or standard input, and prints JSON. It prints the fixed read-only Slurm command
 for a query, so the caller runs it on its own login-node transport and passes the output back.
+`hpc-core cluster` works on a team folder given by `--root`; see
+[`docs/cluster-coordination.md`](docs/cluster-coordination.md).
 
 ```bash
 hpc-core commands queue --account example-account   # the argument list to run
