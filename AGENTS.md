@@ -44,3 +44,8 @@
   records the project version too, so run `uv lock` after changing it. A change to the run-report
   columns needs a new `schema_version`, a new header snapshot and a minor release. See
   `docs/versioning.md`.
+- Git: workflow form `local-hub-source` (from `.hagicode/project.yaml`). Default branch `main`.
+  `origin` is the local hub; `github` is the public host. Commit on `main` and push `origin`;
+  `.gitea/workflows/sync-main.yml` then fast-forwards GitHub's `main` to the hub's `main`, on each
+  push to `main` and every 30 minutes. Do not push to `github` directly and never force-push: the
+  sync fails on a diverged GitHub `main` instead of overwriting it.
